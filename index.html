@@ -2277,7 +2277,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var codeEl = document.getElementById('dailyResetCode');
     var errEl = document.getElementById('dailyResetCodeError');
     var code = codeEl ? codeEl.value.trim() : '';
-    if (code !== RESET_CONFIRM_CODE) {
+    if (!parentCodeOk(code)) {
       if (errEl) errEl.style.display = 'block';
       return;
     }
@@ -2454,7 +2454,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var out = '<div class="setup-overlay" id="familySetupOverlay">';
     out += '<div class="setup-modal">';
     out += '<h2 style="display:flex;align-items:center;gap:10px">' + (isFirstRun ? '🏡 Bienvenue dans co-NAÎTRE son foyer' : '<span class="mh-title-ico" style="width:48px;height:48px">' + mhIco('parametres') + '</span>Paramètres') + '</h2>';
-    out += '<div class="setup-tabs"><button class="setup-tab active">👪 Famille</button>' + (isFirstRun ? '' : '<button class="setup-tab" onclick="openRulesPanel()">🌈 Journée &amp; argent</button>') + (CLIENT_CODE ? '' : '<button class="setup-tab" onclick="openTechniquePanel()">🔧 Technique</button>') + '</div>';
+    out += '<div class="setup-tabs"><button class="setup-tab active">👪 Famille</button>' + (isFirstRun ? '' : '<button class="setup-tab" onclick="openRulesPanel()">🌈 Journée &amp; argent</button>') + (isFirstRun ? '' : '<button class="setup-tab" onclick="openParentCodePanel()">🔒 Code parent</button>') + (CLIENT_CODE ? '' : '<button class="setup-tab" onclick="openTechniquePanel()">🔧 Technique</button>') + '</div>';
     out += '<p class="setup-intro">' + (isFirstRun
       ? 'Quelques questions pour adapter l\'application à ta famille : qui la compose, la garde des enfants (alternée ou non), et ce que tu souhaites utiliser. Tu pourras tout modifier plus tard avec le bouton ⚙️. Pas d\'enfant ? Entre simplement ton prénom et laisse la ligne « Enfant » vide : tu peux utiliser la liste de courses, les repas, les recettes et tes tâches.'
       : 'Modifie les membres de la famille, leurs objectifs, et le pot d\'argent de poche.') + '</p>';
@@ -2803,6 +2803,8 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   // Les événements sont FUSIONNÉS un par un (jamais « le dernier appareil écrase tout ») : voir agMergeJson.
   var AGENDA_KEY = nsKey('mh_agenda_v1');
   SYNC_KEYS.push(AGENDA_KEY);
+  var PLOCK_KEY = nsKey('mh_parentlock_v1'); // code parent propre au foyer (empreinte) + verrou activé ou non
+  SYNC_KEYS.push(PLOCK_KEY);
   function agMergeJson(a, b) {
     function parse(x) { try { var v = JSON.parse(x || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
     var la = parse(a), lb = parse(b), byId = {}, order = [];
@@ -3716,7 +3718,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var input = document.getElementById('debt-remove-code-' + safeId);
     var errorEl = document.getElementById('debt-remove-error-' + safeId);
     var entered = input ? input.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) { if (errorEl) errorEl.style.display = 'block'; if (input) { input.focus(); input.select(); } return; }
+    if (!parentCodeOk(entered)) { if (errorEl) errorEl.style.display = 'block'; if (input) { input.focus(); input.select(); } return; }
     var all = getDebtsAll();
     var d = all.find(function(x){ return x.id === debtId; });
     if (d) {
@@ -3960,7 +3962,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var codeEl = document.getElementById('received-code-' + safeId);
     var errorEl = document.getElementById('received-error-' + safeId);
     var entered = codeEl ? codeEl.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) { if (errorEl) errorEl.style.display = 'block'; if (codeEl) { codeEl.focus(); codeEl.select(); } return; }
+    if (!parentCodeOk(entered)) { if (errorEl) errorEl.style.display = 'block'; if (codeEl) { codeEl.focus(); codeEl.select(); } return; }
     var amount = round2(parseFloat((amountEl.value || '0').replace(',', '.')) || 0);
     var date = (dateEl.value || todayISO());
     var dispo = montantDispoPourCagnotte(personId, cagnotte);
@@ -4233,7 +4235,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var reason = (reasonInput.value || '').trim();
     if (!reason) { reasonInput.focus(); return; }
     var entered = codeInput ? codeInput.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) {
+    if (!parentCodeOk(entered)) {
       if (codeError) codeError.style.display = 'block';
       if (codeInput) { codeInput.focus(); codeInput.select(); }
       return;
@@ -5721,7 +5723,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var codeInput = document.getElementById('addCode-' + period);
     var codeError = document.getElementById('addCodeError-' + period);
     var entered = codeInput ? codeInput.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) {
+    if (!parentCodeOk(entered)) {
       if (codeError) codeError.style.display = 'block';
       if (codeInput) { codeInput.focus(); codeInput.select(); }
       return;
@@ -5799,7 +5801,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var input = document.getElementById('resetPeriodCode-' + period);
     var errorEl = document.getElementById('resetPeriodCodeError-' + period);
     var entered = input ? input.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) {
+    if (!parentCodeOk(entered)) {
       if (errorEl) errorEl.style.display = 'block';
       if (input) { input.focus(); input.select(); }
       return;
@@ -5809,7 +5811,118 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   }
 
   // ── Réinitialisation complète des points (pratique pour tester) ──
-  var RESET_CONFIRM_CODE = '0457'; // code à saisir pour confirmer une réinitialisation complète (évite un clic accidentel, notamment par les enfants)
+  // ── 🔒 Code parent PROPRE À CHAQUE FOYER (créé, changé, activé / désactivé par la famille elle-même).
+  // Stocké sous forme d'empreinte (jamais en clair), synchronisé avec le foyer. PL_MASTER = clé de secours de la coach.
+  var PL_MASTER = '6dac2a24f6e6a6f66ecfc4830e43a1636de5e415322de569883e3a040fa1b626';
+  function plHash(c) { return mhSha256('plock|' + NS + String(c == null ? '' : c).trim()); }
+  function plGet() {
+    var o = null; try { o = JSON.parse(localStorage.getItem(PLOCK_KEY) || 'null'); } catch (e) {}
+    if (!o || typeof o !== 'object') o = {};
+    return { on: o.on !== false, h: typeof o.h === 'string' ? o.h : '' };
+  }
+  function plSave(o) {
+    try { localStorage.setItem(PLOCK_KEY, JSON.stringify({ on: !!o.on, h: o.h || '', ts: Date.now() })); } catch (e) {}
+    try { scheduleSyncPublish(); } catch (e) {}
+  }
+  function plMasterOk(c) { return mhSha256('plock-master|' + String(c == null ? '' : c).trim()) === PL_MASTER; }
+  function parentCodeOk(c) {
+    var st = plGet();
+    if (!st.on || !st.h) return true; // verrou désactivé, ou code pas encore créé : rien à vérifier
+    c = String(c == null ? '' : c).trim();
+    if (!c) return false;
+    return plHash(c) === st.h || plMasterOk(c);
+  }
+  function plValidNew(a, b) {
+    a = String(a || '').trim(); b = String(b || '').trim();
+    if (a.length < 4 || a.length > 10) return 'Le code doit faire entre 4 et 10 caractères.';
+    if (a !== b) return 'Les deux codes ne sont pas identiques.';
+    if (plMasterOk(a)) return 'Choisis un autre code.';
+    return '';
+  }
+  function plOverlay(html) {
+    var overlay = document.getElementById('adminCodeOverlay');
+    if (!overlay) { overlay = document.createElement('div'); overlay.id = 'adminCodeOverlay'; overlay.className = 'admin-code-overlay'; document.body.appendChild(overlay); }
+    overlay.innerHTML = html; overlay.style.display = 'flex'; return overlay;
+  }
+  // Création du code (première fois, ou après activation sans code) ; onDone() est lancé une fois le code enregistré.
+  var PL_AFTER = null;
+  function plShowCreate(onDone, force) {
+    PL_AFTER = onDone || null;
+    plOverlay('<div class="admin-code-card">' +
+      '<div class="admin-code-title">🔒 Crée le code parent de ta famille</div>' +
+      '<p class="admin-code-sub">Ce code protège les Paramètres, les accès des enfants et les réinitialisations. Il est propre à ton foyer. Note-le bien (4 à 10 chiffres ou lettres).</p>' +
+      '<input type="text" inputmode="numeric" autocomplete="off" id="pl-new1" class="reset-code-input" placeholder="Nouveau code" onkeydown="if(event.key===\'Enter\')document.getElementById(\'pl-new2\').focus()">' +
+      '<input type="text" inputmode="numeric" autocomplete="off" id="pl-new2" class="reset-code-input" placeholder="Retape le code" onkeydown="if(event.key===\'Enter\')plSubmitCreate()">' +
+      '<div class="reset-code-error" id="pl-err" style="display:none;"></div>' +
+      '<div class="admin-code-btns"><button class="admin-code-cancel" onclick="closeAdminCodeGate()">Annuler</button>' +
+      '<button class="admin-code-submit" onclick="plSubmitCreate()">Enregistrer</button></div></div>');
+    setTimeout(function() { var i = document.getElementById('pl-new1'); if (i) i.focus(); }, 60);
+  }
+  function plSubmitCreate() {
+    var a = document.getElementById('pl-new1'), b = document.getElementById('pl-new2'), er = document.getElementById('pl-err');
+    var msg = plValidNew(a && a.value, b && b.value);
+    if (msg) { if (er) { er.textContent = '❌ ' + msg; er.style.display = 'block'; } return; }
+    plSave({ on: true, h: plHash(a.value) });
+    ADMIN_UNLOCKED = true;
+    var action = PL_AFTER; PL_AFTER = null;
+    var ov = document.getElementById('adminCodeOverlay'); if (ov) ov.style.display = 'none';
+    ADMIN_PENDING_ACTION = null;
+    if (action) action();
+  }
+  // Panneau ⚙️ Paramètres › 🔒 Code parent : activer / désactiver / changer
+  function openParentCodePanel() {
+    requireAdminCode(function() {
+      var fam = document.getElementById('familySetupOverlay'); if (fam) fam.style.display = 'none';
+      renderParentCodePanel();
+    });
+  }
+  function closeParentCodePanel() {
+    var el = document.getElementById('parentCodeOverlay'); if (el) el.remove();
+    var fam = document.getElementById('familySetupOverlay'); if (fam) fam.style.display = 'flex';
+  }
+  function renderParentCodePanel(msg, ok) {
+    var old = document.getElementById('parentCodeOverlay'); if (old) old.remove();
+    var st = plGet(), hasCode = !!st.h, active = st.on && hasCode;
+    var inp = function(id, ph) { return '<input type="text" inputmode="numeric" autocomplete="off" id="' + id + '" class="reset-code-input" placeholder="' + ph + '" style="margin-bottom:8px">'; };
+    var h = '<div class="setup-overlay" id="parentCodeOverlay" style="z-index:150"><div class="setup-modal">';
+    h += '<h2>🔒 Code parent</h2>';
+    h += '<p class="setup-intro">Le code parent protège les Paramètres, les accès des enfants et les réinitialisations. Il est propre à ta famille : tu le connais et tu le changes quand tu veux.</p>';
+    h += '<div style="padding:12px 14px;border-radius:12px;margin:0 0 12px;font-weight:700;font-size:14.5px;background:' + (active ? '#E3F1E0' : '#FBEBD9') + '">' +
+      (active ? '✅ Le code parent est activé.' : (hasCode ? '⚠️ Le code parent est désactivé : tout le monde peut ouvrir les Paramètres.' : '⚠️ Aucun code parent n\'est encore créé.')) + '</div>';
+    if (msg) h += '<div style="margin:0 0 12px;font-size:13.5px;font-weight:700;color:' + (ok ? '#2F7A33' : '#B3261E') + '">' + (ok ? '✅ ' : '❌ ') + msg + '</div>';
+    if (!hasCode) {
+      h += '<p class="points-note" style="margin-top:0">Choisis ton code (4 à 10 chiffres ou lettres).</p>' + inp('pl-c1', 'Nouveau code') + inp('pl-c2', 'Retape le code');
+      h += '<button class="backup-btn-copy" onclick="plPanelCreate()">🔑 Créer et activer mon code</button>';
+    } else {
+      h += '<div class="rp-card" style="margin:0 0 14px"><p class="points-note" style="margin-top:0"><b>Changer mon code</b></p>' + inp('pl-cur', 'Code actuel') + inp('pl-c1', 'Nouveau code') + inp('pl-c2', 'Retape le nouveau code');
+      h += '<button class="backup-btn-copy" onclick="plPanelChange()">🔄 Changer mon code</button></div>';
+      h += '<div class="rp-card" style="margin:0 0 14px"><p class="points-note" style="margin-top:0"><b>' + (st.on ? 'Désactiver le code' : 'Réactiver le code') + '</b></p>' +
+        '<p style="font-size:12.5px;color:#66735F;margin:0 0 8px">' + (st.on ? 'Sans code, toute personne qui ouvre l\'appli peut modifier les Paramètres et réinitialiser les points. Ton code est conservé : tu pourras le réactiver.' : 'Le verrou reviendra avec le code que tu as déjà choisi.') + '</p>' +
+        (st.on ? inp('pl-cur2', 'Code actuel') : '') + '<button class="backup-btn-copy" onclick="plPanelToggle()">' + (st.on ? '🔓 Désactiver le code parent' : '🔒 Réactiver le code parent') + '</button></div>';
+    }
+    h += '<div class="setup-btns" style="margin-top:6px"><button class="setup-save-btn" onclick="closeParentCodePanel()" style="width:100%">Fermer</button></div>';
+    h += '</div></div>';
+    var d = document.createElement('div'); d.innerHTML = h; document.body.appendChild(d.firstChild);
+  }
+  function plVal(id) { var e = document.getElementById(id); return e ? e.value : ''; }
+  function plPanelCreate() {
+    var m = plValidNew(plVal('pl-c1'), plVal('pl-c2'));
+    if (m) { renderParentCodePanel(m, false); return; }
+    plSave({ on: true, h: plHash(plVal('pl-c1')) }); renderParentCodePanel('Code parent créé et activé.', true);
+  }
+  function plPanelChange() {
+    var st = plGet();
+    if (!parentCodeOk(plVal('pl-cur')) || !plVal('pl-cur').trim()) { renderParentCodePanel('Le code actuel est incorrect.', false); return; }
+    var m = plValidNew(plVal('pl-c1'), plVal('pl-c2'));
+    if (m) { renderParentCodePanel(m, false); return; }
+    plSave({ on: true, h: plHash(plVal('pl-c1')) }); renderParentCodePanel('Code changé. Il est activé.', true);
+  }
+  function plPanelToggle() {
+    var st = plGet();
+    if (st.on && (!parentCodeOk(plVal('pl-cur2')) || !plVal('pl-cur2').trim())) { renderParentCodePanel('Le code actuel est incorrect.', false); return; }
+    plSave({ on: !st.on, h: st.h });
+    renderParentCodePanel(st.on ? 'Code parent désactivé.' : 'Code parent réactivé.', true);
+  }
 
   // ── Verrou parental : protège "⚙️ Paramètres" (configuration de la famille) et "🔑 Mes accès"
   // (gestion des liens/accès des familles) avec le même code secret que le reste de l'appli.
@@ -5818,6 +5931,9 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   var ADMIN_PENDING_ACTION = null;
   function requireAdminCode(onSuccess) {
     if (ADMIN_UNLOCKED) { onSuccess(); return; }
+    var _pl = plGet();
+    if (!_pl.on) { ADMIN_UNLOCKED = true; onSuccess(); return; } // verrou parent désactivé par la famille
+    if (!_pl.h) { plShowCreate(onSuccess); return; }              // pas encore de code : on demande d'en créer un
     ADMIN_PENDING_ACTION = onSuccess;
     var overlay = document.getElementById('adminCodeOverlay');
     if (!overlay) {
@@ -5832,6 +5948,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
         '<p class="admin-code-sub">Cette section est réservée aux parents — entre le code secret pour continuer.</p>' +
         '<input type="text" inputmode="numeric" autocomplete="off" id="admin-code-input" class="reset-code-input" placeholder="Code secret" onkeydown="if(event.key===\'Enter\')submitAdminCode()">' +
         '<div class="reset-code-error" id="admin-code-error" style="display:none;">❌ Code incorrect.</div>' +
+        '<div style="font-size:11.5px;color:#66735F;margin:0 0 6px">Code oublié ? Ta coach peut te débloquer.</div>' +
         '<div class="admin-code-btns">' +
           '<button class="admin-code-cancel" onclick="closeAdminCodeGate()">Annuler</button>' +
           '<button class="admin-code-submit" onclick="submitAdminCode()">Valider</button>' +
@@ -5844,7 +5961,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var input = document.getElementById('admin-code-input');
     var errorEl = document.getElementById('admin-code-error');
     var entered = input ? input.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) {
+    if (!parentCodeOk(entered)) {
       if (errorEl) errorEl.style.display = 'block';
       if (input) { input.focus(); input.select(); }
       return;
@@ -5875,7 +5992,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var input = document.getElementById('resetCodeInput');
     var errorEl = document.getElementById('resetCodeError');
     var entered = input ? input.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) {
+    if (!parentCodeOk(entered)) {
       if (errorEl) errorEl.style.display = 'block';
       if (input) { input.focus(); input.select(); }
       return;
@@ -5978,7 +6095,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var codeInput = document.getElementById('fullBackupCode');
     var codeError = document.getElementById('fullBackupCodeError');
     var entered = codeInput ? codeInput.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) {
+    if (!parentCodeOk(entered)) {
       if (codeError) codeError.style.display = 'block';
       if (codeInput) { codeInput.focus(); codeInput.select(); }
       return;
@@ -6139,7 +6256,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var input = document.getElementById('delete-code-' + id);
     var errorEl = document.getElementById('delete-code-error-' + id);
     var entered = input ? input.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) {
+    if (!parentCodeOk(entered)) {
       if (errorEl) errorEl.style.display = 'block';
       if (input) { input.focus(); input.select(); }
       return;
@@ -6163,7 +6280,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var codeInput = document.getElementById('edit-code-' + id);
     var codeError = document.getElementById('edit-code-error-' + id);
     var entered = codeInput ? codeInput.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) {
+    if (!parentCodeOk(entered)) {
       if (codeError) codeError.style.display = 'block';
       if (codeInput) { codeInput.focus(); codeInput.select(); }
       return;
@@ -6218,7 +6335,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var codeInput = document.getElementById('edit-code-' + id);
     var codeError = document.getElementById('edit-code-error-' + id);
     var entered = codeInput ? codeInput.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) {
+    if (!parentCodeOk(entered)) {
       if (codeError) codeError.style.display = 'block';
       if (codeInput) { codeInput.focus(); codeInput.select(); }
       return;
@@ -8837,7 +8954,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var codeInput = document.getElementById('weekly-bonus-code-' + safeId);
     var errorEl = document.getElementById('weekly-bonus-error-' + safeId);
     var entered = codeInput ? codeInput.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) {
+    if (!parentCodeOk(entered)) {
       if (errorEl) errorEl.style.display = 'block';
       if (codeInput) { codeInput.focus(); codeInput.select(); }
       return;
@@ -8929,7 +9046,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var errorEl = document.getElementById('pocketCreditCodeError');
     var statusEl = document.getElementById('pocketCreditStatus');
     var entered = codeInput ? codeInput.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) {
+    if (!parentCodeOk(entered)) {
       if (errorEl) errorEl.style.display = 'block';
       if (codeInput) { codeInput.focus(); codeInput.select(); }
       return;
@@ -9144,7 +9261,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var input = document.getElementById('force-validate-code-' + safeId);
     var errorEl = document.getElementById('force-validate-error-' + safeId);
     var entered = input ? input.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) {
+    if (!parentCodeOk(entered)) {
       if (errorEl) errorEl.style.display = 'block';
       if (input) { input.focus(); input.select(); }
       return;
@@ -9177,7 +9294,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var input = document.getElementById('force-close-code-' + safeId);
     var errorEl = document.getElementById('force-close-error-' + safeId);
     var entered = input ? input.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) {
+    if (!parentCodeOk(entered)) {
       if (errorEl) errorEl.style.display = 'block';
       if (input) { input.focus(); input.select(); }
       return;
@@ -10366,7 +10483,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   }
   function safetyUiRestore(id, group) {
     var codeEl = document.getElementById('safetyRestoreCode'), errEl = document.getElementById('safetyRestoreError');
-    if (!codeEl || codeEl.value.trim() !== RESET_CONFIRM_CODE) { if (errEl) errEl.style.display = 'block'; if (codeEl) { codeEl.focus(); codeEl.select(); } return; }
+    if (!codeEl || !parentCodeOk(codeEl.value.trim())) { if (errEl) errEl.style.display = 'block'; if (codeEl) { codeEl.focus(); codeEl.select(); } return; }
     if (errEl) errEl.style.display = 'none';
     var rec = SAFETY_DAY_CACHE[id];
     if (!rec || !rec.d) return;
@@ -11131,7 +11248,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var codeInput = document.getElementById('fiche-assign-code');
     var codeError = document.getElementById('fiche-assign-code-error');
     var entered = codeInput ? codeInput.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) {
+    if (!parentCodeOk(entered)) {
       if (codeError) codeError.style.display = 'block';
       if (codeInput) { codeInput.focus(); codeInput.select(); }
       return;
@@ -11182,7 +11299,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var codeInput = document.getElementById('fiche-code-' + personId);
     var codeError = document.getElementById('fiche-code-error-' + personId);
     var entered = codeInput ? codeInput.value.trim() : '';
-    if (entered !== RESET_CONFIRM_CODE) {
+    if (!parentCodeOk(entered)) {
       if (codeError) codeError.style.display = 'block';
       if (codeInput) { codeInput.focus(); codeInput.select(); }
       return;
@@ -12228,8 +12345,8 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') xvClo
 (function () {
   var m = /[?&](?:client|code)=(essai_[a-z0-9]+)/i.exec(location.search); if (!m) return;
   var ID = m[1].toLowerCase(), LSK = 'essai_fin_' + ID, NOM = 'co-NAÎTRE son foyer', RETOUR = 'https://anaisfittraining-afk.github.io/co-naitre-en-mouvement/avent.html';
-  var fin = 0, ov = null, pill = null, db = null, tick = null;
-  try { fin = parseInt(localStorage.getItem(LSK) || '0', 10) || 0; } catch (e) {}
+  var fin = 0, ov = null, pill = null, db = null, tick = null, CH = '', LSC = 'essai_ch_' + ID, BILAN = 'https://anaisfittraining-afk.github.io/co-naitre-en-mouvement/tunnel.html?f=bilan&challenge=1&resa=1&l=';
+  try { fin = parseInt(localStorage.getItem(LSK) || '0', 10) || 0; CH = localStorage.getItem(LSC) || ''; } catch (e) {}   // CH = identifiant de la fiche prospecte quand l'accès vient du « Challenge 21 jours »
   function overlay(titre, txt, withBtn) {
     if (!ov) {
       ov = document.createElement('div'); ov.id = 'essaiOverlay';
@@ -12237,7 +12354,7 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') xvClo
       document.body.appendChild(ov);
     }
     ov.innerHTML = '<div style="max-width:380px"><div style="font-size:44px;margin-bottom:8px">🎁</div><h1 style="font-family:Fraunces,Georgia,serif;font-size:26px;margin:0 0 10px;color:#3F5D46">' + titre + '</h1><p style="margin:0 0 20px;color:#66735F;font-size:16px;line-height:1.5">' + txt + '</p>' +
-      (withBtn ? '<a href="' + RETOUR + '" style="display:block;padding:14px;border-radius:14px;background:#3F5D46;color:#fff;font-weight:700;text-decoration:none;font-size:16px">Retour à mon calendrier</a>' : '') + '</div>';
+      (withBtn ? '<a href="' + (CH ? BILAN + encodeURIComponent(CH) : RETOUR) + '" style="display:block;padding:14px;border-radius:14px;background:#3F5D46;color:#fff;font-weight:700;text-decoration:none;font-size:16px">' + (CH ? 'Réserver mon Bilan offert' : 'Retour à mon calendrier') + '</a>' : '') + '</div>';
   }
   function hideOverlay() { if (ov) { ov.remove(); ov = null; } }
   function left(ms) { var h = Math.floor(ms / 3600000), d = Math.floor(h / 24); if (d >= 2) return d + ' jours'; if (h >= 1) return h + ' h ' + ('0' + Math.floor((ms % 3600000) / 60000)).slice(-2); return Math.max(1, Math.ceil(ms / 60000)) + ' min'; }
@@ -12247,11 +12364,11 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') xvClo
       pill.style.cssText = 'position:fixed;top:6px;right:6px;z-index:2147482000;background:rgba(63,93,70,.92);color:#fff;font:700 11.5px Karla,-apple-system,sans-serif;padding:5px 10px;border-radius:999px;pointer-events:none;box-shadow:0 2px 6px rgba(0,0,0,.18)';
       document.body.appendChild(pill);
     }
-    pill.textContent = '🎁 Essai · il reste ' + left(fin - Date.now());
+    pill.textContent = (CH ? '🎁 Challenge · il te reste ' : '🎁 Essai · il reste ') + left(fin - Date.now());
   }
   function judge() {
     if (!fin) return;
-    if (Date.now() >= fin) { if (pill) { pill.remove(); pill = null; } overlay('Ton essai est terminé', 'Merci d’avoir testé ' + NOM + ' ! Retrouve dans ton calendrier comment continuer avec Anaïs.', true); }
+    if (Date.now() >= fin) { if (pill) { pill.remove(); pill = null; } if (CH) overlay('Tes 21 jours sont terminés', 'Merci d’avoir testé ' + NOM + ' ! Pour continuer avec moi, réserve ton Bilan Forme Santé offert : on fait le point ensemble et je te propose la suite.', true); else overlay('Ton essai est terminé', 'Merci d’avoir testé ' + NOM + ' ! Retrouve dans ton calendrier comment continuer avec Anaïs.', true); }
     else { hideOverlay(); showPill(); }
   }
   function verify() {
@@ -12260,6 +12377,7 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') xvClo
       var v = sn.val();
       if (!v || !v.fin) { fin = 1; try { localStorage.removeItem(LSK); } catch (e) {} overlay('Ce lien d’essai n’est pas valable', 'Retourne sur ton calendrier de l’Avent pour activer ton essai.', true); return; }
       fin = +v.fin; try { localStorage.setItem(LSK, String(fin)); } catch (e) {}
+      if (v.src === 'challenge') { CH = String(v.lead || 'x'); try { localStorage.setItem(LSC, CH); } catch (e) {} }
       judge();
     }).catch(function () { if (!fin) overlay('Connexion nécessaire', 'Vérifie ta connexion internet pour ouvrir ton essai, puis réessaie.', false); });
   }
