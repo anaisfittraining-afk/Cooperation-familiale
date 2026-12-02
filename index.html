@@ -7774,7 +7774,17 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   }
   function mealsShareRecipe(rid, noConfirm) {
     var o = mealsGet(), r = o.recipes.filter(function(x) { return x.id === rid; })[0]; if (!r) return;
-    if (!CLIENT_CODE || /^essai_/.test(CLIENT_CODE) || !fbDB) { mhToast('Le partage n\'est pas disponible pour le moment'); return; }
+    if (mineMode() === 'essai') { mhToast('Mode essai : la proposition n\'est pas envoyée'); return; }
+    if (!fbDB) { mhToast('Le partage n\'est pas disponible pour le moment'); return; }
+    if (mineMode() === 'owner') {
+      if (!noConfirm && !window.confirm('Ajouter « ' + r.name + ' » à la bibliothèque de toutes les clientes ?\n\nElle apparaît tout de suite dans leur appli. Tu pourras la retirer ensuite.')) return;
+      var gi = (r.ings || []).filter(function(g) { return g && g.n; }).map(function(g) { return { q: String(g.q || ''), n: String(g.n), c: String(g.c || 'epicerie') }; }), lid = 'x' + Date.now().toString(36), now = new Date().toISOString();
+      fbDB.ref('recettes_cn_extra/' + lid).set({ name: String(r.name), emoji: r.emoji || '🍽️', cat: 'cn', portions: r.portions || 0, note: '', ings: gi, steps: (r.steps || []).slice(), photo: '', added: now, from: 'moi' }).then(function() {
+        var o3 = mealsGet(), r3 = o3.recipes.filter(function(x) { return x.id === rid; })[0]; if (r3) { r3.sharedAt = now; r3.libId = lid; mealsSave(o3); }
+        mhToast('📤 Ajoutée à la bibliothèque de toutes les clientes'); renderMeals(); try { renderMine(); kitRecipeListRefresh(); } catch (e) {}
+      }).catch(function() { mhToast('Envoi impossible pour le moment : réessaie dans un instant'); });
+      return;
+    }
     if (!noConfirm && !window.confirm('Proposer « ' + r.name + ' » à toutes les clientes ?\n\nAnaïs la relira avant de l\'ajouter à la bibliothèque de recettes. Ton prénom sera indiqué comme source.')) return;
     var ings = (r.ings || []).filter(function(g) { return g && g.n; }).map(function(g) { return { q: String(g.q || ''), n: String(g.n), c: String(g.c || 'epicerie') }; });
     var rec = { name: String(r.name), ings: ings, portions: r.portions || 0, stepsTxt: (r.steps || []).join('\n\n'), emoji: r.emoji || '', by: mealsShareName(), at: new Date().toISOString() }, id = 'p' + Date.now().toString(36);
@@ -7787,7 +7797,17 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   // ── ✍️ Onglet « Créer une recette » : formulaire, mes recettes, partage avec toutes les clientes, suppression ──
   var MINE = { open: false, editId: '' };
   function mineStepsOf(txt) { return String(txt || '').split(/\n+/).map(function(x) { return x.replace(/\s+/g, ' ').trim(); }).filter(Boolean); }
-  function mineCanShare() { return !!(CLIENT_CODE && !/^essai_/.test(CLIENT_CODE)); }
+  function mineMode() { return !CLIENT_CODE ? 'owner' : (/^essai_/.test(CLIENT_CODE) ? 'essai' : 'client'); }
+  function mineCanShare() { return true; }
+  function mineShareLabel() { var m = mineMode(); return m === 'owner' ? ['📤 Ajouter aussi cette recette à la bibliothèque de toutes les clientes', 'Elle apparaît tout de suite dans l\'appli de toutes tes clientes.'] : (m === 'essai' ? ['📤 Proposer aussi cette recette à toutes les clientes', 'Mode essai : la proposition ne part pas vraiment. Avec ton espace de cliente, Anaïs la relit avant de l\'ajouter.'] : ['📤 Proposer aussi cette recette à toutes les clientes', 'Anaïs la relit avant de l\'ajouter à la bibliothèque. Ton prénom est indiqué comme source.']); }
+  function mineUnlib(rid) {
+    var o = mealsGet(), r = o.recipes.filter(function(x) { return x.id === rid; })[0]; if (!r || !r.libId || !fbDB) return;
+    if (!window.confirm('Retirer « ' + r.name + ' » de la bibliothèque des clientes ?\n\nElle disparaît de l\'appli de toutes les clientes. Ta copie reste dans « Mes recettes ».')) return;
+    fbDB.ref('recettes_cn_extra/' + r.libId).remove().then(function() {
+      var o2 = mealsGet(), r2 = o2.recipes.filter(function(x) { return x.id === rid; })[0]; if (r2) { delete r2.libId; delete r2.sharedAt; mealsSave(o2); }
+      mhToast('Retirée de la bibliothèque'); try { renderMine(); renderMeals(); kitRecipeListRefresh(); } catch (e) {}
+    }).catch(function() { mhToast('Impossible pour le moment : réessaie'); });
+  }
   function mineOpen(editId) {
     MINE.open = true; MINE.editId = editId || '';
     var pn = document.getElementById('courses-pane-mine'); if (pn) pn.innerHTML = '';
@@ -7813,7 +7833,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
         + '<textarea class="mine-ta" id="mineIngs" rows="6" placeholder="500 g pâtes&#10;200 g lardons&#10;20 cl crème fraîche">' + esc(ingTxt) + '</textarea>'
         + '<div class="meal-sec">👩‍🍳 Préparation <span style="font-weight:500;color:var(--muted)">(facultatif)</span></div>'
         + '<textarea class="mine-ta" id="mineSteps" rows="5" placeholder="Une étape par ligne">' + esc(r && r.steps ? r.steps.join('\n') : '') + '</textarea>';
-      if (mineCanShare()) out += '<label class="mine-share"><input type="checkbox" id="mineShare"><div>📤 Proposer aussi cette recette à toutes les clientes<span>Anaïs la relit avant de l\'ajouter à la bibliothèque. Ton prénom est indiqué comme source.</span></div></label>';
+      out += '<label class="mine-share"><input type="checkbox" id="mineShare"><div>' + mineShareLabel()[0] + '<span>' + mineShareLabel()[1] + '</span></div></label>';
       out += '<div class="row"><button onclick="mineSave()">✅ Enregistrer ma recette</button><button class="ghost" onclick="mineCancel()">Annuler</button></div></div>';
     }
     out += '<div class="meal-sec">📝 Mes recettes (' + mine.length + ')</div>';
@@ -7822,7 +7842,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
       var id = jsAttr(r.id);
       out += '<div class="mine-card"><div class="t">' + esc((r.emoji ? r.emoji + ' ' : '') + r.name) + ' <span>· ' + (r.portions ? r.portions + ' pers. · ' : '') + (r.ings || []).length + ' ingrédient' + ((r.ings || []).length > 1 ? 's' : '') + '</span></div><div class="mine-btns">'
         + '<button onclick="kitOpenRecipe(' + id + ')">📖 Voir</button><button onclick="mineOpen(' + id + ')">✏️ Modifier</button>'
-        + (mineCanShare() ? (r.sharedAt ? '<button disabled title="Déjà proposée à Anaïs" style="opacity:.6">✓ Proposée</button>' : '<button onclick="mealsShareRecipe(' + id + ')">📤 Partager avec toutes</button>') : '')
+        + (r.libId ? '<button onclick="mineUnlib(' + id + ')" title="Retirer de la bibliothèque des clientes">✓ Dans la bibliothèque · retirer</button>' : (r.sharedAt ? '<button disabled title="Déjà proposée à Anaïs" style="opacity:.6">✓ Proposée</button>' : '<button onclick="mealsShareRecipe(' + id + ')">📤 Partager avec toutes</button>'))
         + '<button class="del" onclick="mineDelete(' + id + ')">🗑️ Supprimer</button></div></div>';
     });
     el.innerHTML = out;
@@ -7844,7 +7864,8 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   function mineDelete(rid) {
     var r = mealsGet().recipes.filter(function(x) { return x.id === rid; })[0]; if (!r) return;
     if (!window.confirm('Supprimer « ' + r.name + ' » ?\n\nLes repas déjà placés dans ta semaine et ta liste de courses ne changent pas.' + (r.sharedAt ? '\nSi tu l\'avais proposée à Anaïs, la proposition reste chez elle.' : ''))) return;
-    mealsDeleteRecipe(rid); mhToast('🗑️ Recette supprimée');
+    var lib = r.libId; mealsDeleteRecipe(rid); mhToast('🗑️ Recette supprimée');
+    if (lib && fbDB && window.confirm('Cette recette est aussi dans la bibliothèque de toutes les clientes.\n\nLa retirer de leur appli aussi ?\n(OK = la retirer partout · Annuler = elle reste chez les clientes)')) { fbDB.ref('recettes_cn_extra/' + lib).remove().then(function() { mhToast('Retirée aussi de la bibliothèque'); try { kitRecipeListRefresh(); } catch (e) {} }).catch(function() {}); }
   }
   function mealsDeleteRecipe(rid) {
     var o = mealsGet(); o.recipes = o.recipes.filter(function(x) { return x.id !== rid; }); mealsSave(o); renderMeals();
@@ -8316,7 +8337,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
       out += '<div class="meal-sec">📚 Mes recettes mémorisées (' + o.recipes.length + ')</div>';
       o.recipes.forEach(function(r) {
         out += '<div class="meal-idea" style="background:var(--card);border-color:var(--border)"><span style="flex:1;min-width:120px">' + esc(r.name) + ' <span style="font-size:11px;color:var(--muted);font-weight:500">· ' + r.ings.length + ' ingr.</span></span>'
-          + (CLIENT_CODE && !/^essai_/.test(CLIENT_CODE) ? (r.sharedAt ? '<span title="Tu as déjà proposé cette recette à Anaïs" style="font-size:11.5px;color:var(--muted);font-weight:600">✓ proposée</span>' : '<button style="border:none;background:none;cursor:pointer;font-size:14px" title="Proposer cette recette à toutes les clientes" onclick="mealsShareRecipe(' + jsAttr(r.id) + ')">📤</button>') : '')
+          + (true ? (r.sharedAt ? '<span title="Déjà partagée" style="font-size:11.5px;color:var(--muted);font-weight:600">✓ partagée</span>' : '<button style="border:none;background:none;cursor:pointer;font-size:14px" title="Proposer cette recette à toutes les clientes" onclick="mealsShareRecipe(' + jsAttr(r.id) + ')">📤</button>') : '')
           + '<button style="border:none;background:none;cursor:pointer;font-size:14px" title="Modifier les ingrédients" onclick="mealsEditRecipe(' + jsAttr(r.id) + ')">✏️</button>'
           + '<button style="border:none;background:none;color:var(--muted);cursor:pointer;font-size:14px" title="Oublier cette recette" onclick="mealsDeleteRecipe(' + jsAttr(r.id) + ')">🗑️</button></div>';
       });
