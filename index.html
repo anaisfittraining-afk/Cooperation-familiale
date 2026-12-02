@@ -450,6 +450,8 @@ window.MH_BUILD_VERSION = '2026-11-24-enfant';
   #coursesTabs { display: grid; grid-template-columns: 1fr 1fr; }
   #coursesTabs button { white-space: nowrap; }
   .indis-intro { font-size: 13.5px; color: var(--muted); margin: 0 0 12px; line-height: 1.5; }
+  .indis-group { font-family: 'Fraunces', serif; font-size: 19px; font-weight: 700; color: var(--green); margin: 22px 0 6px; padding-bottom: 6px; border-bottom: 2px solid var(--green); }
+  .indis-desc { font-size: 12.5px; font-weight: 400; color: var(--muted); line-height: 1.45; margin-top: 2px; }
   .indis-act { flex-shrink: 0; font: inherit; font-size: 12px; font-weight: 700; padding: 6px 10px; border-radius: 10px; border: 1.5px solid #b7c9b3; background: #fff; color: #3F5D46; cursor: pointer; }
   .indis-act.in { background: #E7EEE1; color: #2C6B3F; border-color: #B7CDAE; cursor: default; }
   .indis-act.mute { border-color: #e2d9c3; color: #8a7c5f; }
@@ -1881,9 +1883,16 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   }
   if (!force && trust && (trust.client || trust.member || trust.adult)) return;     // appareil d'une cliente (ou d'un membre de la famille) déjà connecté
   if (!force && /[?&]client=/.test(qs)) return;                      // anciens liens personnalisés
-  if (/[?&]moi(=|&|$)/.test(qs)) sv('mh_owner_v1', '1');   // Anaïs, nouvel appareil : ouvrir le lien avec ?moi une fois
+  if (/[?&]moi(=|&|$)/.test(qs)) { sv('mh_owner_v1', '1'); sv('mh_owner_explicit', '1'); }   // Anaïs, nouvel appareil : ouvrir le lien avec ?moi une fois
   var owner = g('mh_owner_v1') === '1';
-  if (!owner && LS && g('mh_member_dev') !== '1') {        // appareil qui contient déjà son espace → de confiance (sauf appareil d'un enfant)
+  // 🛡️ Correctif : un appareil qui a déjà servi à une cliente (code d'accès saisi, ou données « c_<code>_… ») n'est JAMAIS pris pour l'appareil d'Anaïs
+  // sans qu'elle l'ait demandé elle-même (« Je suis Anaïs » ou ?moi). Avant, une cliente dont la connexion était retirée (code remplacé, longue absence…)
+  // retombait sur l'espace d'Anaïs. Si l'appareil a été pris à tort pour celui d'Anaïs, on l'efface ici : l'écran du code s'affiche.
+  var clientTrace = !!(trust && trust.client) || g('mh_client_dev') === '1';
+  if (!clientTrace && LS) { try { for (var j = 0; j < LS.length; j++) { if (/^c_[a-z0-9_-]+_/.test(LS.key(j))) { clientTrace = true; break; } } } catch (e) {} }
+  if (clientTrace) sv('mh_client_dev', '1');
+  if (clientTrace && !trust && g('mh_owner_explicit') !== '1' && !/[?&]moi(=|&|$)/.test(qs)) { owner = false; try { LS.removeItem('mh_owner_v1'); } catch (e) {} }
+  if (!owner && LS && !clientTrace && g('mh_member_dev') !== '1') {        // appareil qui contient déjà son espace → de confiance (sauf appareil d'un enfant)
     try { for (var i = 0; i < LS.length; i++) { var k = LS.key(i); if (/^mh_/.test(k) && !/^mh_(gate|owner|build_seen|client_id|member_dev)/.test(k)) { owner = true; break; } } } catch (e) {}
     if (owner) sv('mh_owner_v1', '1');
   }
@@ -1946,7 +1955,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
       if (!e || !(e.client || e.member || e.adult)) { fin(function() { fails.push(Date.now()); sv('mh_gate_fail', JSON.stringify(fails)); showErr('Ce code n\'est pas reconnu. Vérifie-le ou redemande-le à ta coach.'); }); return; }
       if (e.active === false) { fin(function() { showErr('Ce code n\'est plus valable. Demande-en un nouveau à ta coach.'); }); return; }
       if (force && !e.member && !e.adult) { fin(function() { showErr('Ce code n\'est pas celui d\'un enfant. Utilise le code créé dans « Accès : enfants et 2ᵉ adulte ».'); }); return; }
-      fin(function() { if (e.member) sv('mh_member_dev', '1'); sv('mh_gate_origin', 'local'); sv('mh_gate_v1', JSON.stringify({ h: h, client: e.client || '', member: e.member || '', adult: e.adult ? 1 : 0, name: e.name || '', email: e.email || '', t: Date.now() })); location.replace(location.pathname); });
+      fin(function() { if (e.member) sv('mh_member_dev', '1'); if (e.client) sv('mh_client_dev', '1'); sv('mh_gate_origin', 'local'); sv('mh_gate_v1', JSON.stringify({ h: h, client: e.client || '', member: e.member || '', adult: e.adult ? 1 : 0, name: e.name || '', email: e.email || '', t: Date.now() })); location.replace(location.pathname); });
     }).catch(function() { fin(function() { showErr('Connexion impossible. Vérifie ta connexion internet et réessaie.'); }); });
   }
   // ── « Je suis Anaïs » : reconnaissance du propriétaire par mot de passe (vérifié par empreinte PBKDF2, jamais stocké en clair).
@@ -1991,7 +2000,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
             return crypto.subtle.deriveBits({ name: 'PBKDF2', salt: hex2buf(salt), iterations: iter, hash: 'SHA-256' }, k, 256);
           }).then(function(bits) { return buf2hex(bits) === want; });
         }).then(function(ok) {
-          if (ok) { sv('mh_owner_v1', '1'); location.replace(location.pathname + '?moi'); }
+          if (ok) { sv('mh_owner_v1', '1'); sv('mh_owner_explicit', '1'); location.replace(location.pathname + '?moi'); }
           else { fails.push(Date.now()); sv('mh_gate_fail', JSON.stringify(fails)); showErr('Mot de passe incorrect.'); }
         }).catch(function() { showErr('Vérification impossible. Réessaie.'); });
       }
@@ -3205,7 +3214,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   KEYSYNC_EXCLUDE[SEEN_AT_KEY] = true; KEYSYNC_EXCLUDE[SYNC_BASE_KEY] = true; KEYSYNC_EXCLUDE[SAFETY_LAST_KEY] = true; KEYSYNC_EXCLUDE[SAFETY_PRUNE_KEY] = true; // repères propres à l'appareil
   // 🛑 Identité de l'appareil : « cet appareil est celui d'un enfant / d'Anaïs » ne doit JAMAIS voyager d'un appareil à
   // l'autre (sinon la connexion d'un enfant faisait basculer les autres appareils en mode enfant).
-  ['mh_gate_v1', 'mh_gate_origin', 'mh_parent_mode_v1', 'mh_member_dev', 'mh_owner_v1', 'mh_build_seen_v1', 'mep_build_seen_v1', 'setItem', 'removeItem'].forEach(function(k) { KEYSYNC_EXCLUDE[k] = true; });
+  ['mh_gate_v1', 'mh_gate_origin', 'mh_parent_mode_v1', 'mh_member_dev', 'mh_owner_v1', 'mh_owner_explicit', 'mh_client_dev', 'mh_build_seen_v1', 'mep_build_seen_v1', 'setItem', 'removeItem'].forEach(function(k) { KEYSYNC_EXCLUDE[k] = true; });
   KEYSYNC_EXCLUDE[SYNC_PENDING_KEY] = true; // purement transitoire (marqueur "pas encore envoyé"), pas la peine de la sauvegarder
   var keysyncOriginalSetItem = null;
   var keysyncOriginalRemoveItem = null;
@@ -7749,6 +7758,24 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     MEALS_PENDING = { name: r.name, by: '', target: 'idea', editId: rid, text: r.ings.map(function(g) { return (g.q ? g.q + ' ' : '') + g.n; }).join('\n') };
     renderMeals();
   }
+  // 📤 Partager une recette avec toutes les clientes : elle est PROPOSÉE à Anaïs (elle la relit dans son tableau de bord avant de l'ajouter à la bibliothèque).
+  function mealsShareName() {
+    try { var c = getFamilyConfig(), a = (c && c.members) ? c.members.filter(function(m) { return m.role === 'adulte' && m.label; })[0] : null; if (a) return String(a.label).trim(); } catch (e) {}
+    try { var t = JSON.parse(localStorage.getItem('mh_gate_v1') || 'null'); if (t && t.name) return String(t.name).trim().split(/\s+/)[0]; } catch (e) {}
+    return '';
+  }
+  function mealsShareRecipe(rid) {
+    var o = mealsGet(), r = o.recipes.filter(function(x) { return x.id === rid; })[0]; if (!r) return;
+    if (!CLIENT_CODE || /^essai_/.test(CLIENT_CODE) || !fbDB) { mhToast('Le partage n\'est pas disponible pour le moment'); return; }
+    if (!window.confirm('Proposer « ' + r.name + ' » à toutes les clientes ?\n\nAnaïs la relira avant de l\'ajouter à la bibliothèque de recettes. Ton prénom sera indiqué comme source.')) return;
+    var ings = (r.ings || []).filter(function(g) { return g && g.n; }).map(function(g) { return { q: String(g.q || ''), n: String(g.n), c: String(g.c || 'epicerie') }; });
+    var rec = { name: String(r.name), ings: ings, by: mealsShareName(), at: new Date().toISOString() }, id = 'p' + Date.now().toString(36);
+    fbDB.ref('clients/' + CLIENT_CODE + '/recettes_proposees/' + id).set(rec).then(function() {
+      try { fbDB.ref(fbRegistryPath() + '/' + CLIENT_CODE).update({ propRecettes: Date.now() }); } catch (e) {}
+      var o2 = mealsGet(), r2 = o2.recipes.filter(function(x) { return x.id === rid; })[0]; if (r2) { r2.sharedAt = rec.at; mealsSave(o2); }
+      mhToast('📤 Merci ! Ta recette est proposée à Anaïs'); renderMeals();
+    }).catch(function() { mhToast('Envoi impossible pour le moment : réessaie dans un instant'); });
+  }
   function mealsDeleteRecipe(rid) {
     var o = mealsGet(); o.recipes = o.recipes.filter(function(x) { return x.id !== rid; }); mealsSave(o); renderMeals();
   }
@@ -8002,7 +8029,9 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
         if (o && typeof o === 'object' && !o.error) {
           var raw = Array.isArray(o.cats) ? o.cats : Object.values(o.cats || {});
           var cats = raw.map(function(c) {
-            return { label: String((c && c.label) || ''), items: (Array.isArray(c && c.items) ? c.items : Object.values((c && c.items) || {})).map(String).filter(function(x) { return x.trim(); }) };
+            var its = (Array.isArray(c && c.items) ? c.items : Object.values((c && c.items) || {})).map(String), ds = (Array.isArray(c && c.descs) ? c.descs : Object.values((c && c.descs) || {})).map(String), items = [], descs = [];
+            its.forEach(function(x, i) { if (x.trim()) { items.push(x); descs.push(ds[i] || ''); } });
+            return { label: String((c && c.label) || ''), group: String((c && c.group) || ''), sub: String((c && c.sub) || ''), items: items, descs: descs };
           }).filter(function(c) { return c.label; });
           localStorage.setItem(INDIS_CACHE_KEY, JSON.stringify({ updated: o.updated || 0, cats: cats }));
         } else if (o === null) { localStorage.setItem(INDIS_CACHE_KEY, JSON.stringify({ updated: 0, cats: [] })); }
@@ -8035,7 +8064,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   function indisBuild() {
     var g = indisGlobal(), st = indisState(), cats = (g ? g.cats : []).map(function(c) {
       var id = indisNorm(c.label).replace(/ /g, '-') || 'cat';
-      return { id: id, label: c.label, items: c.items.map(function(n) { return { n: n, k: id + '|' + indisNorm(n), mine: false }; }) };
+      return { id: id, label: c.label, group: c.group || '', sub: c.sub || '', items: c.items.map(function(n, i) { return { n: n, d: (c.descs && c.descs[i]) || '', k: id + '|' + indisNorm(n), mine: false }; }) };
     });
     st.mine.forEach(function(m) {
       var c = cats.filter(function(x) { return x.id === m.cat; })[0];
@@ -8055,7 +8084,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     if (!b.hasGlobal && !st.mine.length) {
       out += '<div class="empty"><div class="icon">⭐</div>' + (INDIS_FETCHED ? 'La liste d\'indispensables de ta coach arrive bientôt.<br>En attendant, ajoute les tiens ci-dessus.' : 'Chargement de ta liste…') + '</div>';
     }
-    var nHid = 0;
+    var nHid = 0, lastGroup = '';
     b.cats.forEach(function(c, ci) {
       var rows = '', shown = 0, addable = 0;
       c.items.forEach(function(it, ii) {
@@ -8064,7 +8093,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
         shown++;
         var inl = !!inList[indisNorm(it.n)];
         if (!hid && !inl) addable++;
-        rows += '<div class="course-row' + (hid ? ' indis-row-off' : '') + '"><div class="course-text">' + esc(it.n) + (it.mine ? ' <span class="course-qty">à moi</span>' : '') + '</div>';
+        rows += '<div class="course-row' + (hid ? ' indis-row-off' : '') + '"><div class="course-text">' + esc(it.n) + (it.mine ? ' <span class="course-qty">à moi</span>' : '') + (it.d ? '<div class="indis-desc">' + esc(it.d) + '</div>' : '') + '</div>';
         if (hid) rows += '<button class="indis-act" onclick="indisUnhide(' + ci + ',' + ii + ')">↩️ Remettre</button>';
         else {
           rows += inl ? '<button class="indis-act in" disabled>✓ dans ma liste</button>' : '<button class="indis-act" onclick="indisAddItem(' + ci + ',' + ii + ')" title="Ajouter à ma liste de courses">🛒 Ajouter</button>';
@@ -8073,7 +8102,8 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
         rows += '</div>';
       });
       if (!shown) return;
-      out += '<div class="cat-block"><div class="cat-title">' + esc(c.label) + ' (' + shown + ')' + (addable > 1 ? '<button class="indis-all" onclick="indisAddAll(' + ci + ')">🛒 Tout ajouter</button>' : '') + '</div>' + rows + '</div>';
+      var grp = (c.group && c.group !== lastGroup) ? '<div class="indis-group">' + esc(c.group) + '</div>' : ''; if (c.group) lastGroup = c.group;
+      out += grp + '<div class="cat-block"><div class="cat-title">' + esc(c.sub || c.label) + ' (' + shown + ')' + (addable > 1 ? '<button class="indis-all" onclick="indisAddAll(' + ci + ')">🛒 Tout ajouter</button>' : '') + '</div>' + rows + '</div>';
     });
     out += '<div class="indis-foot">' + (nHid ? '<button onclick="indisToggleHidden()">' + (INDIS_SHOW_HIDDEN ? '🙈 Cacher les ' + nHid + ' masqué' + (nHid > 1 ? 's' : '') : '👁️ Voir les ' + nHid + ' masqué' + (nHid > 1 ? 's' : '')) + '</button>' : '')
       + '<button onclick="indisRefresh()">🔄 Actualiser la liste de ma coach</button></div>';
@@ -8211,6 +8241,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
       out += '<div class="meal-sec">📚 Mes recettes mémorisées (' + o.recipes.length + ')</div>';
       o.recipes.forEach(function(r) {
         out += '<div class="meal-idea" style="background:var(--card);border-color:var(--border)"><span style="flex:1;min-width:120px">' + esc(r.name) + ' <span style="font-size:11px;color:var(--muted);font-weight:500">· ' + r.ings.length + ' ingr.</span></span>'
+          + (CLIENT_CODE && !/^essai_/.test(CLIENT_CODE) ? (r.sharedAt ? '<span title="Tu as déjà proposé cette recette à Anaïs" style="font-size:11.5px;color:var(--muted);font-weight:600">✓ proposée</span>' : '<button style="border:none;background:none;cursor:pointer;font-size:14px" title="Proposer cette recette à toutes les clientes" onclick="mealsShareRecipe(' + jsAttr(r.id) + ')">📤</button>') : '')
           + '<button style="border:none;background:none;cursor:pointer;font-size:14px" title="Modifier les ingrédients" onclick="mealsEditRecipe(' + jsAttr(r.id) + ')">✏️</button>'
           + '<button style="border:none;background:none;color:var(--muted);cursor:pointer;font-size:14px" title="Oublier cette recette" onclick="mealsDeleteRecipe(' + jsAttr(r.id) + ')">🗑️</button></div>';
       });
