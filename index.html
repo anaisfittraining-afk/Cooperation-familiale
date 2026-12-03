@@ -469,9 +469,17 @@ window.MH_BUILD_VERSION = '2026-11-24-enfant';
   .indis-act.mute { border-color: #e2d9c3; color: #8a7c5f; }
   .indis-all { font: inherit; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 10px; border: 1.5px solid #b7c9b3; background: #fff; color: #3F5D46; cursor: pointer; margin-left: 8px; }
   .indis-row-off { opacity: .55; }
+  .ref-search { width: 100%; box-sizing: border-box; padding: 10px 13px; border: 1.5px solid var(--border); border-radius: 12px; font: inherit; font-size: 14px; background: var(--card); color: var(--text, #26312A); margin: 0 0 10px; }
+  .ref-row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 10px 2px; border-bottom: 1px solid var(--border); }
+  .ref-row:last-child { border-bottom: none; }
+  .ref-left { font-weight: 700; font-size: 14px; flex: 0 1 auto; }
+  .ref-arrow { color: var(--muted); font-size: 13px; font-weight: 700; }
+  .ref-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ref-chip { background: #E7EEE1; color: #2C4432; border-radius: 999px; padding: 4px 11px; font-size: 13px; line-height: 1.35; }
+  .ref-plain { font-size: 14px; }
   .indis-foot { display: flex; gap: 10px; flex-wrap: wrap; margin: 14px 0 4px; }
   .indis-foot button { font: inherit; font-size: 13px; font-weight: 700; padding: 9px 14px; border-radius: 11px; border: 1.5px solid var(--border); background: var(--card); color: var(--text, #26312A); cursor: pointer; }
-  html.liste-only header, html.liste-only nav.bottom, html.liste-only #view-courses .section-head, html.liste-only #coursesTabs, html.liste-only #drvBar, html.liste-only #courses-pane-meals, html.liste-only #courses-pane-recipes, html.liste-only #courses-pane-mine { display: none !important; }
+  html.liste-only header, html.liste-only nav.bottom, html.liste-only #view-courses .section-head, html.liste-only #coursesTabs, html.liste-only #drvBar, html.liste-only #courses-pane-equiv, html.liste-only #courses-pane-subst, html.liste-only #courses-pane-meals, html.liste-only #courses-pane-recipes, html.liste-only #courses-pane-mine { display: none !important; }
   html.liste-only .view { display: none !important; }
   html.liste-only #view-courses { display: block !important; }
   html.liste-only #drvSplit .drv-list { max-width: none; }
@@ -1893,10 +1901,15 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     try { LS.removeItem('mh_gate_v1'); LS.removeItem('mh_member_dev'); LS.removeItem('mh_gate_origin'); } catch (e) {}
     trust = null;
   }
+  // 🏠 ?moi = « je suis Anaïs » : on oublie toute connexion de cliente restée sur cet appareil (test d'un code, appareil prêté…), pour retomber dans SON espace.
+  if (/[?&]moi(=|&|$)/.test(qs) && trust && trust.client) {
+    try { LS.removeItem('mh_gate_v1'); LS.removeItem('mh_client_dev'); LS.removeItem('mh_gate_origin'); LS.removeItem('mh_member_dev'); } catch (e) {}
+    trust = null;
+  }
   if (!force && trust && (trust.client || trust.member || trust.adult)) return;     // appareil d'une cliente (ou d'un membre de la famille) déjà connecté
   if (!force && /[?&]client=/.test(qs)) return;                      // anciens liens personnalisés
   if (/[?&]moi(=|&|$)/.test(qs)) { sv('mh_owner_v1', '1'); sv('mh_owner_explicit', '1'); }   // Anaïs, nouvel appareil : ouvrir le lien avec ?moi une fois
-  var owner = g('mh_owner_v1') === '1';
+  var owner = g('mh_owner_v1') === '1' && g('mh_owner_explicit') === '1';   // espace d'Anaïs : uniquement un appareil qu'elle a désigné elle-même
   // 🛡️ Correctif : un appareil qui a déjà servi à une cliente (code d'accès saisi, ou données « c_<code>_… ») n'est JAMAIS pris pour l'appareil d'Anaïs
   // sans qu'elle l'ait demandé elle-même (« Je suis Anaïs » ou ?moi). Avant, une cliente dont la connexion était retirée (code remplacé, longue absence…)
   // retombait sur l'espace d'Anaïs. Si l'appareil a été pris à tort pour celui d'Anaïs, on l'efface ici : l'écran du code s'affiche.
@@ -1904,7 +1917,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   if (!clientTrace && LS) { try { for (var j = 0; j < LS.length; j++) { if (/^c_[a-z0-9_-]+_/.test(LS.key(j))) { clientTrace = true; break; } } } catch (e) {} }
   if (clientTrace) sv('mh_client_dev', '1');
   if (clientTrace && !trust && g('mh_owner_explicit') !== '1' && !/[?&]moi(=|&|$)/.test(qs)) { owner = false; try { LS.removeItem('mh_owner_v1'); } catch (e) {} }
-  if (!owner && LS && !clientTrace && g('mh_member_dev') !== '1') {        // appareil qui contient déjà son espace → de confiance (sauf appareil d'un enfant)
+  if (false) {   // (ancienne reconnaissance automatique des appareils « de confiance » : supprimée, elle mélangeait clientes et propriétaire)        // appareil qui contient déjà son espace → de confiance (sauf appareil d'un enfant)
     try { for (var i = 0; i < LS.length; i++) { var k = LS.key(i); if (/^mh_/.test(k) && !/^mh_(gate|owner|build_seen|client_id|member_dev)/.test(k)) { owner = true; break; } } } catch (e) {}
     if (owner) sv('mh_owner_v1', '1');
   }
@@ -5969,7 +5982,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
         '<p class="admin-code-sub">Cette section est réservée aux parents — entre le code secret pour continuer.</p>' +
         '<input type="text" inputmode="numeric" autocomplete="off" id="admin-code-input" class="reset-code-input" placeholder="Code secret" onkeydown="if(event.key===\'Enter\')submitAdminCode()">' +
         '<div class="reset-code-error" id="admin-code-error" style="display:none;">❌ Code incorrect.</div>' +
-        '<div style="font-size:11.5px;color:#66735F;margin:0 0 6px">Code oublié ? Ta coach peut te débloquer.</div>' +
+        (plIsOwnerDevice() ? '<div style="font-size:12.5px;margin:0 0 8px"><a href="#" onclick="plOwnerRecoverOpen();return false" style="color:#3F5D46;font-weight:700;text-decoration:underline">🔑 Code parent oublié ? Je suis Anaïs</a></div>' : '<div style="font-size:11.5px;color:#66735F;margin:0 0 6px">Code oublié ? Ta coach peut te débloquer.</div>') +
         '<div class="admin-code-btns">' +
           '<button class="admin-code-cancel" onclick="closeAdminCodeGate()">Annuler</button>' +
           '<button class="admin-code-submit" onclick="submitAdminCode()">Valider</button>' +
@@ -5991,6 +6004,48 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var action = ADMIN_PENDING_ACTION;
     closeAdminCodeGate();
     if (action) action();
+  }
+  // 🔑 Anaïs : récupérer SON code parent. Le mot de passe « Je suis Anaïs » (le même que pour entrer sans code) efface l'ancien code,
+  // puis elle en choisit un nouveau. Réservé à l'appareil qu'elle a désigné (?moi) dans son propre espace, jamais à une cliente.
+  function plIsOwnerDevice() { try { return !CLIENT_CODE && localStorage.getItem('mh_owner_explicit') === '1'; } catch (e) { return false; } }
+  function plOwnerRecoverOpen() {
+    var overlay = document.getElementById('adminCodeOverlay'); if (!overlay || !plIsOwnerDevice()) return;
+    overlay.innerHTML =
+      '<div class="admin-code-card">' +
+        '<div class="admin-code-title">🔑 Récupérer mon code parent</div>' +
+        '<p class="admin-code-sub">Entre ton mot de passe « Je suis Anaïs ». Ton ancien code parent est effacé, puis tu en choisis un nouveau.</p>' +
+        '<input type="password" autocomplete="off" id="pl-own-pw" class="reset-code-input" placeholder="Mot de passe" style="letter-spacing:2px" onkeydown="if(event.key===\'Enter\')plOwnerRecoverGo()">' +
+        '<div class="reset-code-error" id="pl-own-err" style="display:none;"></div>' +
+        '<div class="admin-code-btns"><button class="admin-code-cancel" onclick="closeAdminCodeGate()">Annuler</button><button class="admin-code-submit" id="pl-own-btn" onclick="plOwnerRecoverGo()">Valider</button></div>' +
+      '</div>';
+    overlay.style.display = 'flex';
+    setTimeout(function() { var i = document.getElementById('pl-own-pw'); if (i) i.focus(); }, 60);
+  }
+  function plOwnerRecoverGo() {
+    var inp = document.getElementById('pl-own-pw'), er = document.getElementById('pl-own-err'), btn = document.getElementById('pl-own-btn');
+    function say(m) { if (er) { er.textContent = '❌ ' + m; er.style.display = 'block'; } if (btn) { btn.disabled = false; btn.textContent = 'Valider'; } }
+    var pw = inp ? (inp.value || '') : ''; if (!pw) { say('Écris ton mot de passe.'); return; }
+    var fails = []; try { fails = JSON.parse(localStorage.getItem('mh_gate_fail') || '[]') || []; } catch (e) {}
+    var now = Date.now(); fails = fails.filter(function(t) { return now - t < 600000; });
+    if (fails.length >= 6) { say('Trop d\'essais. Patiente quelques minutes.'); return; }
+    if (!(window.crypto && crypto.subtle)) { say('Ce navigateur ne permet pas cette vérification.'); return; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Vérification…'; } if (er) er.style.display = 'none';
+    function hex2buf(x) { var a = new Uint8Array(x.length / 2); for (var i = 0; i < a.length; i++) a[i] = parseInt(x.substr(i * 2, 2), 16); return a; }
+    function buf2hex(b) { return Array.prototype.map.call(new Uint8Array(b), function(v) { return ('0' + v.toString(16)).slice(-2); }).join(''); }
+    var ctl = ('AbortController' in window) ? new AbortController() : null, to = ctl ? setTimeout(function() { ctl.abort(); }, 7000) : null;
+    fetch('https://cooperation-familiale-default-rtdb.europe-west1.firebasedatabase.app/epanouissement_global/foyer_owner.json', { cache: 'no-store', signal: ctl ? ctl.signal : undefined })
+      .then(function(r) { if (to) clearTimeout(to); return r.json(); }).catch(function() { return null; })
+      .then(function(rm) {
+        var salt = (rm && rm.hash && rm.salt) ? rm.salt : '96ad60b04bbba84ba2f3dca5fab6a336', iter = (rm && rm.hash && rm.iter) ? rm.iter : 600000, want = (rm && rm.hash) ? rm.hash : 'bf6d65eb8ab6ba897ca44b34e07b05158c1e50ff06585f7ba3ea49cebc8c47d2';
+        return crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']).then(function(k) {
+          return crypto.subtle.deriveBits({ name: 'PBKDF2', salt: hex2buf(salt), iterations: iter, hash: 'SHA-256' }, k, 256);
+        }).then(function(bits) { return buf2hex(bits) === want; });
+      }).then(function(ok) {
+        if (!ok) { fails.push(Date.now()); try { localStorage.setItem('mh_gate_fail', JSON.stringify(fails)); } catch (e) {} say('Mot de passe incorrect.'); return; }
+        var action = ADMIN_PENDING_ACTION; ADMIN_PENDING_ACTION = null;
+        plSave({ on: true, h: '' });        // ancien code effacé (synchronisé) : on en crée un nouveau
+        plShowCreate(action || function() {});
+      }).catch(function() { say('Vérification impossible. Réessaie.'); });
   }
   function closeAdminCodeGate() {
     var overlay = document.getElementById('adminCodeOverlay');
@@ -8075,7 +8130,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
       + '<div id="courses-pane-list"><div class="drv-bar" id="drvBar"></div><div id="drvSplit"><div class="drv-list"><div class="add-panel"><div class="row1"><input type="text" id="courseInputText" placeholder="Ex : Lait, pommes, éponges…" onkeydown="if(event.key===\'Enter\')addCourseItem()"></div>'
       + '<select id="courseInputCat"></select><button onclick="addCourseItem()">➕ Ajouter à la liste</button></div>'
       + '<div id="list-courses"></div><button class="clear-done-btn" onclick="clearDoneCourses()">🗑️ Vider les articles cochés</button></div><div class="drv-frame" id="drvFrame"></div></div></div>'
-      + '<div id="courses-pane-indis" style="display:none"></div><div id="courses-pane-meals" style="display:none"></div><div id="courses-pane-recipes" style="display:none"></div><div id="courses-pane-mine" style="display:none"></div>';
+      + '<div id="courses-pane-indis" style="display:none"></div><div id="courses-pane-equiv" style="display:none"></div><div id="courses-pane-subst" style="display:none"></div><div id="courses-pane-meals" style="display:none"></div><div id="courses-pane-recipes" style="display:none"></div><div id="courses-pane-mine" style="display:none"></div>';
     root.setAttribute('data-mounted', '1');
     populateCourseCatSelect();
     try { drvLoad(); drvRender(); } catch (eD) {}
@@ -8090,16 +8145,19 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     if (t === 'mine') { if (!MINE.open) { MINE.open = true; MINE.editId = ''; } renderMine(); }
     if (t === 'list') renderCourses();
     if (t === 'indis') renderIndis();
+    if (t === 'equiv' || t === 'subst') renderRef(t);
     try { if (KIT_HOST.onTab) KIT_HOST.onTab(t); } catch (e) {}
   }
   function renderCoursesTabs() {
     if (!kitMount()) return;
     var bar = document.getElementById('coursesTabs'); if (!bar) return;
     var n = getCourses().filter(function(x) { return !x.done; }).length;
-    var tabs = (KIT_HOST.extraTabs || []).concat([{ id: 'list', label: '🛒 Ma liste' + (n ? ' (' + n + ')' : '') }, { id: 'indis', label: '⭐ Indispensables' }, { id: 'meals', label: '🍽️ Repas' }, { id: 'recipes', label: '📚 Recettes' }, { id: 'mine', label: '✍️ Créer une recette' }]);
+    var tabs = (KIT_HOST.extraTabs || []).concat([{ id: 'list', label: '🛒 Ma liste' + (n ? ' (' + n + ')' : '') }, { id: 'indis', label: '⭐ Indispensables' }, { id: 'equiv', label: '⚖️ Équivalences' }, { id: 'subst', label: '🔄 Substitutions' }, { id: 'meals', label: '🍽️ Repas' }, { id: 'recipes', label: '📚 Recettes' }, { id: 'mine', label: '✍️ Créer une recette' }]);
     bar.innerHTML = tabs.map(function(t) { return '<button class="' + (COURSES_TAB === t.id ? 'on' : '') + '" onclick="setCoursesTab(' + jsAttr(t.id) + ')">' + t.label + '</button>'; }).join('');
-    ['list', 'indis', 'meals', 'recipes', 'mine'].forEach(function(id) { var p = document.getElementById('courses-pane-' + id); if (p) p.style.display = COURSES_TAB === id ? '' : 'none'; });
+    ['list', 'indis', 'equiv', 'subst', 'meals', 'recipes', 'mine'].forEach(function(id) { var p = document.getElementById('courses-pane-' + id); if (p) p.style.display = COURSES_TAB === id ? '' : 'none'; });
     var pi = document.getElementById('courses-pane-indis'); if (COURSES_TAB === 'indis' && pi && !pi.innerHTML) renderIndis();
+    var pe = document.getElementById('courses-pane-equiv'); if (COURSES_TAB === 'equiv' && pe && !pe.innerHTML) renderRef('equiv');
+    var ps = document.getElementById('courses-pane-subst'); if (COURSES_TAB === 'subst' && ps && !ps.innerHTML) renderRef('subst');
     var pm = document.getElementById('courses-pane-meals'); if (COURSES_TAB === 'meals' && pm && !pm.innerHTML) renderMeals();
     var pr = document.getElementById('courses-pane-recipes'); if (COURSES_TAB === 'recipes' && pr && !pr.innerHTML) renderRecipes();
     var pn = document.getElementById('courses-pane-mine'); if (COURSES_TAB === 'mine' && pn && !pn.innerHTML) renderMine();
@@ -8242,6 +8300,65 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   function indisDelMine(id) {
     var st = indisState(); st.mine = st.mine.filter(function(m) { return m.id !== id; }); indisSave(st); renderIndis();
   }
+
+  // ═════ ⚖️ ÉQUIVALENCES et 🔄 SUBSTITUTIONS (onglets Courses du foyer, lecture seule) ═════
+  // Listes écrites par Anaïs (tableau de bord → Livraison → Équivalences / Substitutions) : lignes « A = B = C » ou « Aliment = substitut ; substitut ».
+  var REF_CFG = {
+    equiv: { url: 'https://cooperation-familiale-default-rtdb.europe-west1.firebasedatabase.app/epanouissement_global/equivalences.json', cache: 'mh_equiv_global_v1', arrow: 'équivaut à', intro: 'Pas d\'un aliment sous la main ? Voici ce qui peut le remplacer, en bonne quantité. Cherche un aliment ou parcours les catégories.', empty: 'La liste d\'équivalences de ta coach arrive bientôt.', icon: '⚖️', ph: 'Chercher un aliment (ex. riz, poulet…)' },
+    subst: { url: 'https://cooperation-familiale-default-rtdb.europe-west1.firebasedatabase.app/epanouissement_global/substitutions.json', cache: 'mh_subst_global_v1', arrow: 'remplacer par', intro: 'Allergie, intolérance, envie de changer ou frigo vide : voici par quoi remplacer un aliment. Cherche-le ou parcours les catégories.', empty: 'La liste de substitutions de ta coach arrive bientôt.', icon: '🔄', ph: 'Chercher un aliment (ex. lait, œuf…)' }
+  };
+  var REF_FETCHED = { equiv: false, subst: false };
+  function refNorm(x) { return indisNorm(String(x || '').replace(/[œŒ]/g, 'oe')); }
+  function refGlobal(k) { try { var o = JSON.parse(localStorage.getItem(REF_CFG[k].cache) || 'null'); return o && Array.isArray(o.cats) ? o : null; } catch (e) { return null; } }
+  function refFetch(k, done) {
+    try {
+      fetch(REF_CFG[k].url, { cache: 'no-store' }).then(function(r) { return r.json(); }).then(function(o) {
+        REF_FETCHED[k] = true;
+        if (o && typeof o === 'object' && !o.error) {
+          var raw = Array.isArray(o.cats) ? o.cats : Object.values(o.cats || {});
+          var cats = raw.map(function(c) {
+            var its = (Array.isArray(c && c.items) ? c.items : Object.values((c && c.items) || {})).map(String).filter(function(x) { return x.trim(); });
+            return { label: String((c && c.label) || ''), items: its };
+          }).filter(function(c) { return c.label && c.items.length; });
+          localStorage.setItem(REF_CFG[k].cache, JSON.stringify({ updated: o.updated || 0, cats: cats }));
+        } else if (o === null) { localStorage.setItem(REF_CFG[k].cache, JSON.stringify({ updated: 0, cats: [] })); }
+        if (done) done();
+      }).catch(function() { REF_FETCHED[k] = true; if (done) done(); });
+    } catch (e) { REF_FETCHED[k] = true; if (done) done(); }
+  }
+  function refRowHtml(line, cfg) {
+    var parts = String(line).split(/\s*(?:=|→|->|≈)\s*/).map(function(x) { return x.trim(); }).filter(Boolean);
+    if (parts.length < 2) return '<div class="ref-row"><span class="ref-plain">' + esc(line) + '</span></div>';
+    var right = parts.slice(1).join(' ; ').split(/\s*;\s*/).filter(Boolean);
+    return '<div class="ref-row"><span class="ref-left">' + esc(parts[0]) + '</span><span class="ref-arrow">' + (cfg.arrow === 'équivaut à' ? '≈' : '→') + '</span><span class="ref-chips">'
+      + right.map(function(x) { return '<span class="ref-chip">' + esc(x) + '</span>'; }).join('') + '</span></div>';
+  }
+  function renderRef(k) {
+    var el = document.getElementById('courses-pane-' + k); if (!el) return;
+    var cfg = REF_CFG[k], g = refGlobal(k), has = !!(g && g.cats.length);
+    var out = '<p class="indis-intro">' + esc(cfg.intro) + '</p>';
+    if (!has) {
+      out += '<div class="empty"><div class="icon">' + cfg.icon + '</div>' + (REF_FETCHED[k] ? esc(cfg.empty) : 'Chargement de la liste…') + '</div>';
+    } else {
+      out += '<input type="search" class="ref-search" id="refSearch_' + k + '" placeholder="' + esc(cfg.ph) + '" oninput="refFilter(' + jsAttr(k) + ')">';
+      g.cats.forEach(function(c) {
+        out += '<div class="cat-block ref-block"><div class="cat-title">' + esc(c.label) + '</div>'
+          + c.items.map(function(line) { return '<div class="ref-wrap" data-s="' + esc(refNorm(line)) + '">' + refRowHtml(line, cfg) + '</div>'; }).join('') + '</div>';
+      });
+      out += '<div class="ref-none" id="refNone_' + k + '" style="display:none;color:var(--muted);font-size:13.5px;padding:8px 2px">Aucun résultat : essaie un autre mot.</div>';
+    }
+    out += '<div class="indis-foot"><button onclick="refRefresh(' + jsAttr(k) + ')">🔄 Actualiser la liste de ma coach</button></div>';
+    el.innerHTML = out;
+    if (!REF_FETCHED[k]) { REF_FETCHED[k] = true; refFetch(k, function() { if (COURSES_TAB === k) renderRef(k); }); }
+  }
+  function refFilter(k) {
+    var inp = document.getElementById('refSearch_' + k), el = document.getElementById('courses-pane-' + k); if (!inp || !el) return;
+    var q = refNorm(inp.value), shown = 0;
+    el.querySelectorAll('.ref-wrap').forEach(function(w) { var ok = !q || (w.getAttribute('data-s') || '').indexOf(q) >= 0; w.style.display = ok ? '' : 'none'; if (ok) shown++; });
+    el.querySelectorAll('.ref-block').forEach(function(b) { var any = false; b.querySelectorAll('.ref-wrap').forEach(function(w) { if (w.style.display !== 'none') any = true; }); b.style.display = any ? '' : 'none'; });
+    var none = document.getElementById('refNone_' + k); if (none) none.style.display = shown ? 'none' : '';
+  }
+  function refRefresh(k) { refFetch(k, function() { renderRef(k); mhToast('Liste mise à jour'); }); }
 
   // ── Menu déroulant : on choisit la recette dans la liste ──
   function mealsRecipeSelectHtml() {
