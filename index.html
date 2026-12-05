@@ -2868,6 +2868,8 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   var PARTAGE_KEY = nsKey('mh_partage_v1'); // 💞 Partage en famille : { slot:{day:1-7,time:'HH:MM'}, ideas:[{id,text,by,votes:[ids]}], acts:[{id,emoji,name,note,weeks:{'YYYY-Www':{done,memo}}}] }
   SYNC_KEYS.push(PARTAGE_KEY);
   SYNC_KEYS.push(MEALS_KEY);
+  var REGUL_KEY = nsKey('mh_pot_regul_v1'); // 🧾 Écarts des pots régularisés par un parent : [{ id, personId, date, mode:'loisirs'|'dette', ecartL, ecartE, addL }]
+  SYNC_KEYS.push(REGUL_KEY);
   var INDIS_KEY = nsKey('mh_indis_v1'); // ⭐ Mes indispensables : personnalisation de la famille { hidden:{clé:1}, mine:[{id,cat,catLabel,n}] } (la liste de départ vient d'Anaïs, via le tableau de bord)
   SYNC_KEYS.push(INDIS_KEY);
 
@@ -2884,10 +2886,11 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   var SAFETY_KEYS = [WALLET_KEY, RECEIVED_KEY, DISTRIB_HISTORY_KEY, ARGENT_MONTH_KEY, DEBTS_KEY, POCKET_KEY, POCKET_ADJUST_KEY, POCKET_MONTH_HISTORY_KEY,
     FORCE_VALID_KEY, FORCE_CLOSE_MONTH_KEY, WEEKLY_BONUS_STATE_KEY, WEEKLY_BONUS_HISTORY_KEY, MONTHLY_BONUS_USED_KEY, SAVINGS_GOAL_KEY,
     MALUS_KEY, CHECKS_KEY, SHARED_CREDIT_KEY, DONELOG_KEY];
+  SAFETY_KEYS.push(REGUL_KEY);
   var SAFETY_KEYSET = {};
   SAFETY_KEYS.forEach(function(k) { SAFETY_KEYSET[k] = true; });
   var SAFETY_GROUPS = {
-    argent: [WALLET_KEY, RECEIVED_KEY, DISTRIB_HISTORY_KEY, ARGENT_MONTH_KEY, DEBTS_KEY, POCKET_KEY, POCKET_ADJUST_KEY, POCKET_MONTH_HISTORY_KEY, FORCE_VALID_KEY, FORCE_CLOSE_MONTH_KEY, WEEKLY_BONUS_STATE_KEY, WEEKLY_BONUS_HISTORY_KEY, MONTHLY_BONUS_USED_KEY, SAVINGS_GOAL_KEY],
+    argent: [REGUL_KEY, WALLET_KEY, RECEIVED_KEY, DISTRIB_HISTORY_KEY, ARGENT_MONTH_KEY, DEBTS_KEY, POCKET_KEY, POCKET_ADJUST_KEY, POCKET_MONTH_HISTORY_KEY, FORCE_VALID_KEY, FORCE_CLOSE_MONTH_KEY, WEEKLY_BONUS_STATE_KEY, WEEKLY_BONUS_HISTORY_KEY, MONTHLY_BONUS_USED_KEY, SAVINGS_GOAL_KEY],
     cases: [CHECKS_KEY, MALUS_KEY, SHARED_CREDIT_KEY, DONELOG_KEY]
   };
   function safeKeyName(k) { return String(k).replace(/[.#$\[\]\/]/g, '_'); }
@@ -9135,6 +9138,11 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
       E.push({ date: r.date || '', kind: 'recu', epargne: sign[0] * (r.amount || 0), loisirs: sign[1] * (r.amount || 0), dette: 0,
         txt: '💶 Remis en main propre (' + ({ epargne: '🏦 épargne', loisirs: '🎈 loisirs', dette: '💳 dette' }[r.cagnotte] || esc(r.cagnotte)) + ') : ' + fmtEuros(r.amount || 0) + ' €' });
     });
+    getPotRegulAll().filter(function(r) { return r.personId === pid; }).forEach(function(r) {
+      var eL = r.ecartL || 0, eE = r.ecartE || 0, aL = r.addL || 0;
+      E.push({ date: r.date || '', kind: 'regul', id: r.id, epargne: eE, loisirs: round2(eL + aL), dette: 0,
+        txt: '🧾 Écart régularisé : ' + (r.mode === 'loisirs' ? '+' + fmtEuros(aL) + ' € ajoutés au pot loisirs' : '💳 déduit de ses dettes') + '<div style="color:#777;font-size:12px">Écart constaté : ' + (eL ? '🎈 ' + (eL > 0 ? '+' : '') + fmtEuros(eL) + ' € ' : '') + (eE ? '🏦 ' + (eE > 0 ? '+' : '') + fmtEuros(eE) + ' €' : '') + '</div>' });
+    });
     getPocketMonthHistoryAll().filter(function(m) { return m.personId === pid; }).forEach(function(m) {
       E.push({ date: m.closedDate || '', kind: 'mois', epargne: 0, loisirs: 0, dette: 0,
         txt: '📅 Mois ' + esc(m.ym) + ' clôturé : ' + ({ won: 'objectif atteint', lost: 'objectif manqué', neutral: 'neutre' }[m.result] || esc(m.result)) + ' — ' + fmtEuros(m.euros || 0) + ' € (' + (m.pts || 0) + ' pts / objectif ' + (m.target || 0) + ')' });
@@ -9166,7 +9174,12 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     if (Math.abs(ecartL) > 0.009 || Math.abs(ecartE) > 0.009) {
       h += '<div style="margin-top:8px;background:#FDECEA;border:1px solid #F3B8B0;border-radius:10px;padding:8px 10px;color:#A6503A;font-weight:700">⚠️ Écart non expliqué : '
         + (Math.abs(ecartL) > 0.009 ? '🎈 loisirs ' + (ecartL > 0 ? '+' : '') + fmtEuros(ecartL) + ' € ' : '') + (Math.abs(ecartE) > 0.009 ? '🏦 épargne ' + (ecartE > 0 ? '+' : '') + fmtEuros(ecartE) + ' €' : '')
-        + '<div style="font-weight:500;color:#555;margin-top:3px">Le montant affiché ne correspond pas à la somme des lignes ci-dessous (une écriture a pu être ajoutée ou perdue, par exemple lors de la synchronisation entre deux appareils).</div></div>';
+        + '<div style="font-weight:500;color:#555;margin-top:3px">Le montant affiché ne correspond pas à la somme des lignes ci-dessous (une écriture a pu être ajoutée ou perdue, par exemple lors de la synchronisation entre deux appareils).</div>'
+        + '<div style="margin-top:10px;padding-top:10px;border-top:1px dashed #E3A79E;color:#26312A;font-weight:600">🧾 Tu l\'as régularisé ? Coche comment :'
+        + (Math.abs(ecartL) > 0.009 ? '<div style="margin-top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><input type="number" id="regul-amt-' + esc(pid) + '" min="0" step="0.01" value="' + (ecartL < 0 ? fmtEuros(-ecartL).replace(',', '.').replace(/\s/g, '') : '') + '" style="width:90px;padding:8px;border:1.5px solid #D9D2BC;border-radius:8px;font-size:15px"> <span>€</span>'
+          + '<button onclick="potsRegul(' + jsAttr(pid) + ',\'loisirs\')" style="border:none;background:#3F5D46;color:#fff;border-radius:10px;padding:9px 12px;font-size:13.5px;font-weight:700;cursor:pointer">➕ Je les ajoute au pot loisirs</button></div>' : '')
+        + '<div style="margin-top:8px"><button onclick="potsRegul(' + jsAttr(pid) + ',\'dette\')" style="border:1.5px solid #3F5D46;background:#fff;color:#3F5D46;border-radius:10px;padding:9px 12px;font-size:13.5px;font-weight:700;cursor:pointer">☑️ C\'est régularisé : je l\'ai déduit de ses dettes</button></div>'
+        + '<div style="font-weight:500;color:#666;font-size:12px;margin-top:6px">Rien n\'est perdu : la régularisation devient une ligne de l\'historique, que tu peux annuler (↺).</div></div></div>';
     } else {
       h += '<div style="margin-top:8px;color:#3F5D46;font-weight:700">✅ Les montants affichés correspondent exactement à l\'historique.</div>';
     }
@@ -9178,9 +9191,10 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
       h += '<div style="margin-bottom:12px"><div style="font-weight:800;font-size:13.5px;background:#E7EEE1;border-radius:8px;padding:6px 10px">' + (g.wk === 'sans-date' ? 'Sans date' : esc(potsHistWeekLabel(g.wk))) + '</div>';
       for (var ri = g.rows.length - 1; ri >= 0; ri--) {
         var e = g.rows[ri];
-        h += '<div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;padding:7px 10px;border-bottom:1px solid #eee;font-size:13.5px;' + (e.kind === 'bonus' ? 'background:#FFF8E8;' : '') + '"><div>' + e.txt
+        h += '<div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;padding:7px 10px;border-bottom:1px solid #eee;font-size:13.5px;' + (e.kind === 'bonus' ? 'background:#FFF8E8;' : (e.kind === 'regul' ? 'background:#EEF5EA;' : '')) + '"><div>' + e.txt
           + (e.kind === 'dist' ? '<div style="color:#777;font-size:12px">🏦 ' + fmtEuros(e.epargne) + ' € · 💳 ' + fmtEuros(e.dette) + ' € · 🎈 ' + fmtEuros(e.loisirs) + ' €</div>' : '')
           + '<div style="color:#999;font-size:11.5px">' + (e.date ? formatDDMM(e.date) : '') + '</div></div>'
+          + (e.kind === 'regul' ? '<button onclick="potsRegulUndo(' + jsAttr(e.id) + ',' + jsAttr(pid) + ')" style="border:none;background:#eee;border-radius:8px;padding:6px 9px;cursor:pointer" title="Annuler cette régularisation">↺</button>' : '')
           + (e.kind === 'bonus' ? '<button onclick="potsHistUndoBonus(' + jsAttr(e.id) + ',' + jsAttr(pid) + ')" style="border:none;background:#eee;border-radius:8px;padding:6px 9px;cursor:pointer" title="Annuler ce bonus">↺</button>' : '') + '</div>';
       }
       h += '<div style="text-align:right;font-size:12.5px;color:#555;padding:5px 10px">Après cette semaine : 🏦 ' + fmtEuros(g.cumE) + ' € · 🎈 ' + fmtEuros(g.cumL) + ' €</div></div>';
@@ -9200,6 +9214,55 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     try { document.body.dataset.potsPrevOv = document.body.style.overflow || ''; document.body.style.overflow = 'hidden'; } catch (e) {}
   }
   function closePotsHistory() { var ov = document.getElementById('potsHistOverlay'); if (ov) ov.style.display = 'none'; try { document.body.style.overflow = document.body.dataset.potsPrevOv || ''; } catch (e) {} }
+
+  // ── 🧾 Régulariser un écart des pots (ajouté le 05/12/2026) ──
+  function getPotRegulAll() { try { return JSON.parse(localStorage.getItem(REGUL_KEY) || '[]') || []; } catch (e) { return []; } }
+  function savePotRegulAll(l) { localStorage.setItem(REGUL_KEY, JSON.stringify(l)); scheduleSyncPublish(); }
+  // Recalcule ce que l'historique explique (mêmes lignes que l'affichage) pour connaître l'écart actuel.
+  function potsHistEcart(pid) {
+    var cumE = 0, cumL = 0, w = getWalletFor(pid);
+    potsHistBuild(pid).forEach(function(e) { cumE = round2(cumE + e.epargne); cumL = round2(cumL + e.loisirs); });
+    return { l: round2((w.loisirs || 0) - cumL), e: round2((w.epargne || 0) - cumE) };
+  }
+  // mode 'loisirs' : le montant saisi est ajouté au pot loisirs ; mode 'dette' : l'argent a déjà été déduit des dettes, on ne touche à rien.
+  function potsRegul(pid, mode) {
+    var ec = potsHistEcart(pid), add = 0;
+    if (Math.abs(ec.l) < 0.01 && Math.abs(ec.e) < 0.01) { openPotsHistory(pid); return; }
+    if (mode === 'loisirs') {
+      var el = document.getElementById('regul-amt-' + pid);
+      add = round2(parseFloat(String((el && el.value) || '').replace(',', '.')));
+      if (isNaN(add) || add <= 0) { if (el) el.focus(); return; }
+    }
+    requireAdminCode(function() {
+      safetyTake('avant-regularisation-ecart-pot', { force: true });
+      var e2 = potsHistEcart(pid);   // recalculé au cas où quelque chose a bougé entre-temps
+      if (add > 0) {
+        var walletAll = getWalletAll();
+        var w = walletAll[pid] || { epargne: 0, loisirs: 0, distributedEuros: 0, salaireDistributedEuros: 0 };
+        w.loisirs = round2((w.loisirs || 0) + add); walletAll[pid] = w; saveWalletAll(walletAll);
+      }
+      var list = getPotRegulAll();
+      list.push({ id: 'rg' + Date.now(), personId: pid, date: todayISO(), mode: mode, ecartL: e2.l, ecartE: e2.e, addL: add });
+      savePotRegulAll(list);
+      try { renderPoints(); } catch (e) {}
+      openPotsHistory(pid);
+    });
+  }
+  function potsRegulUndo(id, pid) {
+    var list = getPotRegulAll(), r = list.filter(function(x) { return x.id === id; })[0];
+    if (!r) return;
+    if (!window.confirm('Annuler cette régularisation' + (r.addL ? ' et retirer ' + fmtEuros(r.addL) + ' € du pot loisirs' : '') + ' ? L\'écart réapparaîtra.')) return;
+    requireAdminCode(function() {
+      safetyTake('avant-annulation-regularisation-pot', { force: true });
+      if (r.addL) {
+        var walletAll = getWalletAll(), w = walletAll[r.personId] || { epargne: 0, loisirs: 0, distributedEuros: 0, salaireDistributedEuros: 0 };
+        w.loisirs = Math.max(0, round2((w.loisirs || 0) - r.addL)); walletAll[r.personId] = w; saveWalletAll(walletAll);
+      }
+      savePotRegulAll(list.filter(function(x) { return x.id !== id; }));
+      try { renderPoints(); } catch (e) {}
+      openPotsHistory(pid);
+    });
+  }
   function potsHistUndoBonus(bonusId, pid) { undoWeeklyBonus(bonusId); openPotsHistory(pid); }
   function potsHistUndoAllBonus(pid) {
     var list = getWeeklyBonusHistory().filter(function(b) { return b.personId === pid; });
