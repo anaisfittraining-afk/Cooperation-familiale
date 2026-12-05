@@ -4484,6 +4484,14 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   // ── Onglet Aujourd'hui : choisir un autre jour (passé : on peut cocher pour rattraper un oubli ; à venir :
   //    aperçu seulement). null = le vrai jour présent. Les coches du quotidien sont déjà rangées par jour. ──
   var TODAY_VIEW_DATE = null;
+  // 🕘 Revenir sur un jour PASSÉ (enfants : « Ma journée » et « À faire ») : même principe que DAILY_VIEW_DATE, étendu aux listes
+  // hebdo / mensuelles (clé de la semaine / du mois de ce jour-là). null = période en cours.
+  var PERIOD_VIEW_DATE = null, AFAIRE_DATE = null;
+  function withPastDate(date, fn) {
+    var t = todayISO(), sd = DAILY_VIEW_DATE, sp = PERIOD_VIEW_DATE, past = !!(date && date < t);
+    DAILY_VIEW_DATE = past ? date : null; PERIOD_VIEW_DATE = past ? date : null;
+    try { return fn(); } finally { DAILY_VIEW_DATE = sd; PERIOD_VIEW_DATE = sp; }
+  }
   function todayViewDate() { return TODAY_VIEW_DATE || todayISO(); }
   function todayGoToDate(ds) {
     var t = todayISO();
@@ -5585,6 +5593,10 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
       // c'est ce qui permet de consulter/cocher un jour précédent sans rien changer d'autre.
       return dailyActiveDate();
     }
+    if (PERIOD_VIEW_DATE) {
+      if (period === 'monthly' || period === 'exceptional') return PERIOD_VIEW_DATE.slice(0, 7);
+      if (period === 'weekly') return isoWeekKeyForDate(PERIOD_VIEW_DATE);
+    }
     if (period === 'monthly' || period === 'exceptional') {
       // Exceptionnelle : pas de cycle propre (pas datée au jour près), donc on la range sous la même
       // clé mensuelle que "monthly" — cochée, elle compte pour ce mois-ci ; si elle n'est pas décochée,
@@ -5707,7 +5719,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     // Un clic normal sur le rond (hors mode "partage") remet toujours au plein tarif, même si
     // cette personne avait été créditée d'une part réduite lors d'un précédent partage.
     clearSharedCredit(period, taskId, personId);
-    if (period === 'weekly' || period === 'monthly') {
+    if ((period === 'weekly' || period === 'monthly') && !PERIOD_VIEW_DATE) {
       var undoKey = taskId + '|' + personId;
       var lastDoneAll = getLastDoneAll();
       if (isNowChecking) {
@@ -7320,30 +7332,54 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   // 🧹 « À faire » de l'enfant : même présentation que l'onglet « Aujourd'hui » des parents —
   // ses impératifs de la journée et de la semaine, le quotidien, ce qui est prévu aujourd'hui, et « Ça rapporte ».
   // Il ne coche que pour lui (voir taskCardHtml en mode membre).
+  // 🕘 « À faire » : l'enfant peut revenir sur les jours passés (flèches / calendrier) et cocher ce qu'il avait oublié.
+  function afaireGoTo(ds) {
+    var t = todayISO();
+    if (!ds || ds >= t) ds = t;
+    AFAIRE_DATE = (ds === t) ? null : ds;
+    renderAfaire();
+  }
   function renderAfaire() {
     var el = document.getElementById('view-afaire'); if (!el) return;
     var me = memberPerson();
     if (!me) { el.innerHTML = '<div class="empty"><div class="icon">🔒</div>Ton accès n\'est plus valable : demande à un parent.</div>' + memberLogoutHtml(); return; }
-    var all = getTasksAll(), today = todayISO();
+    var all = getTasksAll(), today = todayISO(), D = AFAIRE_DATE || today, isPast = D < today;
+    // les coches (jour / semaine / mois) se lisent et s'écrivent sur le jour choisi tant qu'on reste dans « À faire »
+    DAILY_VIEW_DATE = isPast ? D : null; PERIOD_VIEW_DATE = isPast ? D : null;
+    var plan = planGet(), pinnedAll = getPinnedToday();
     function mine(t) { return taskAssignees(t).some(function(p) { return p.id === MEMBER_ID; }); }
     function sect(title, html, emptyMsg) {
       return '<div class="today-section"><div class="today-subhead">' + title + '</div>' + (html || '<div class="today-empty">' + emptyMsg + '</div>') + '</div>';
     }
-    var out = '<div class="section-head"><h2>🧹 À faire</h2></div><p class="points-note" style="margin-top:0">Touche ton rond quand c\'est fait : ça te rapporte des points.</p>';
+    var out = '<div class="section-head"><h2>🧹 À faire</h2></div>';
+    out += '<div class="daily-nav-box' + (isPast ? ' is-past' : '') + '"><div class="daily-nav-row">'
+      + '<button type="button" class="daily-nav-arrow" onclick="afaireGoTo(addDaysISO(\'' + D + '\',-1))" aria-label="Jour précédent">‹</button>'
+      + '<div class="daily-nav-date-label">' + (isPast ? '' : 'Aujourd\'hui · ') + esc(formatFullDateLabel(D)) + '</div>'
+      + '<input type="date" class="daily-nav-date-input" value="' + D + '" max="' + today + '" onchange="afaireGoTo(this.value)">'
+      + '<button type="button" class="daily-nav-arrow"' + (isPast ? '' : ' disabled') + ' onclick="afaireGoTo(addDaysISO(\'' + D + '\',1))" aria-label="Jour suivant">›</button></div>';
+    if (isPast) out += '<div class="daily-nav-past-banner">📅 Tu es sur un jour passé : tu peux cocher ce que tu avais oublié.' + ' <button type="button" class="daily-nav-today-btn" onclick="afaireGoTo(null)">↩️ Revenir à aujourd\'hui</button></div>';
+    out += '</div>';
+    out += '<p class="points-note" style="margin-top:0">Touche ton rond quand c\'est fait : ça te rapporte des points.</p>';
+    var dayLbl = isPast ? 'ce jour-là' : 'aujourd\'hui';
     // 🎯 Mes impératifs (tâches rangées dans ma fiche) — journée, puis semaine
-    var items = personalTasksFor(me), cc = {};
-    function checksFor(period) { return cc[period] || (cc[period] = (period === 'daily') ? (((getChecksAll().daily || {})[today]) || {}) : getChecksFor(period)); }
+    var items = personalTasksFor(me, D), cc = {};
+    function checksFor(period) { return cc[period] || (cc[period] = (period === 'daily') ? (((getChecksAll().daily || {})[D]) || {}) : getChecksFor(period)); }
     function cards(list) { return list.length ? '<div class="cat-block">' + list.map(function(it) { return taskCardHtml(it.period, it.task, checksFor(it.period)); }).join('') + '</div>' : ''; }
-    out += sect('🎯 Mes impératifs de la journée', cards(items.filter(function(it) { return it.period === 'daily'; })), 'Aucun impératif pour aujourd\'hui.');
-    out += sect('🗓️ Mes impératifs de la semaine', cards(items.filter(function(it) { return it.period !== 'daily'; })), 'Aucun impératif cette semaine.');
+    out += sect('🎯 Mes impératifs de la journée', cards(items.filter(function(it) { return it.period === 'daily'; })), 'Aucun impératif ' + (isPast ? 'ce jour-là' : 'pour aujourd\'hui') + '.');
+    out += sect('🗓️ Mes impératifs de la semaine', cards(items.filter(function(it) { return it.period !== 'daily'; })), 'Aucun impératif ' + (isPast ? 'cette semaine-là' : 'cette semaine') + '.');
     // ☀️ Quotidien (tâches de la famille que je peux prendre)
-    var dailyTasks = (all.daily || []).filter(function(t) { return !taskIsPersonalOnly(t) && !trGivenOn('daily', t.id, today) && mine(t); });
+    var dailyTasks = (all.daily || []).filter(function(t) { return !taskIsPersonalOnly(t) && !trGivenOn('daily', t.id, D) && mine(t); });
     out += sect('☀️ Quotidien', dailyTasks.length ? groupedListHtml('daily', dailyTasks, checksFor('daily')) : '', 'Aucune tâche quotidienne.');
-    // 🗓️ / 📆 Prévu aujourd'hui
-    [['weekly', '🗓️ Prévu cette semaine, aujourd\'hui', 'Rien de prévu cette semaine, aujourd\'hui.'], ['monthly', '📆 Prévu ce mois-ci, aujourd\'hui', 'Rien de prévu ce mois-ci, aujourd\'hui.']].forEach(function(d) {
+    // 🗓️ / 📆 Prévu ce jour-là
+    [['weekly', '🗓️ Prévu cette semaine, ' + dayLbl, 'Rien de prévu cette semaine, ' + dayLbl + '.'], ['monthly', '📆 Prévu ce mois-ci, ' + dayLbl, 'Rien de prévu ce mois-ci, ' + dayLbl + '.']].forEach(function(d) {
       var period = d[0], checks = getChecksFor(period);
-      var tasks = (all[period] || []).filter(function(t) { return !taskIsPersonalOnly(t) && !trGivenOn(period, t.id, today) && mine(t) && (isDueToday(period, t.id) || isPinnedToday(t.id)); })
-        .sort(function(a, b) { return (a.order || 0) - (b.order || 0); });
+      var tasks = (all[period] || []).filter(function(t) {
+        if (taskIsPersonalOnly(t) || trGivenOn(period, t.id, D) || !mine(t)) return false;
+        if (!isPast) return isDueToday(period, t.id) || isPinnedToday(t.id);
+        var pl = plan.on ? (period === 'weekly' ? plan.weekly : plan.monthly)[t.id] : null;
+        var planned = pl ? (period === 'weekly' ? planWeeklyDate(pl, D) : planMonthlyDate(pl, D)) : null;
+        return planned === D || pinnedAll[t.id] === D;
+      }).sort(function(a, b) { return (a.order || 0) - (b.order || 0); });
       var todoT = tasks.filter(function(t) { return !taskIsAllDone(period, t, checks); }), doneT = tasks.filter(function(t) { return taskIsAllDone(period, t, checks); });
       var html = todoT.map(function(t) { return taskCardHtml(period, t, checks); }).join('') + (doneT.length ? doneFoldHtml(period, doneT, checks, 'today-' + period) : '');
       out += sect(d[1], html, d[2]);
@@ -7351,7 +7387,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     // ✨ Exceptionnel
     var exc = (all.exceptional || []).filter(function(t) { return !taskIsPersonalOnly(t) && mine(t); });
     if (exc.length) { var ec = getChecksFor('exceptional'); out += sect('✨ Exceptionnel', exc.map(function(t) { return taskCardHtml('exceptional', t, ec); }).join(''), ''); }
-    // 💶 Ça rapporte (tâches à faire en plus, autant de fois qu'on veut)
+    // 💶 Ça rapporte (tâches à faire en plus, autant de fois qu'on veut) — toujours sur la semaine en cours
     var argent = (all.argent || []).filter(mine);
     out += '<div class="today-section"><div class="today-subhead">💶 Ça rapporte</div><p class="points-note" style="margin:0 0 8px">Des tâches en plus, que tu peux refaire autant de fois que tu veux : chaque point va dans ton pot salaire.</p>'
       + (argent.length ? groupedListHtml('argent', argent, getChecksFor('argent')) : '<div class="today-empty">Aucune tâche « Ça rapporte » pour l\'instant.</div>') + '</div>';
@@ -7514,12 +7550,12 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   // EXACTEMENT ce qu'Anaïs lui a mis dans sa fiche perso (voir "Fiches enfants" plus bas) — les 4
   // périodes, sans filtrage "dû aujourd'hui" : ce qu'on voit ici est toujours le même contenu que sur
   // sa fiche, ni plus ni moins. Objectif : ne plus avoir à ouvrir la fiche de chaque enfant un par un.
-  function personalTasksFor(person) {
+  function personalTasksFor(person, onDate) {
     var all = getTasksAll();
     var out = [];
     ['daily', 'weekly', 'monthly', 'exceptional'].forEach(function(period) {
       (all[period] || []).forEach(function(t) {
-        var isPersonal = taskIsPerso(t) && t.onlyFor.indexOf(person.id) !== -1 && (period !== 'weekly' || taskDayOk(t, todayViewDate()));
+        var isPersonal = taskIsPerso(t) && t.onlyFor.indexOf(person.id) !== -1 && (period !== 'weekly' || taskDayOk(t, onDate || todayViewDate()));
         if (isPersonal) out.push({ period: period, task: t });
       });
     });
@@ -9288,6 +9324,71 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     histEl.innerHTML = out;
   }
 
+
+  // 🧹 Une même régularisation (même identifiant) ne doit exister qu'UNE fois : si elle a été ajoutée plusieurs fois
+  // (ex. la régularisation de Tom rejouée sur un autre appareil), on garde la première et on retire des points mis de côté
+  // ce que les doublons avaient ajouté en trop.
+  function pocketDedupAdjust() {
+    var list = getPocketAdjustAll(), seen = {}, keep = [], ledger = null, n = 0;
+    list.forEach(function(a) {
+      if (a && a.id && seen[a.id]) {
+        if (!ledger) ledger = getPocketLedger();
+        if (ledger[a.personId]) ledger[a.personId].bank = Math.max(0, (ledger[a.personId].bank || 0) - (a.pts || 0));
+        n++; return;
+      }
+      if (a && a.id) seen[a.id] = true;
+      keep.push(a);
+    });
+    if (n) { savePocketAdjustAll(keep); if (ledger) savePocketLedger(ledger); }
+    return n;
+  }
+  var POT_WHY_OPEN = null;
+  function togglePotWhy(pid) { POT_WHY_OPEN = (POT_WHY_OPEN === pid) ? null : pid; renderPoints(); }
+  function potWhyHtml(pid, available) {
+    var ledger = settlePocketLedger(), bank = (ledger[pid] && ledger[pid].bank) || 0, vpp = pocketValuePerPoint();
+    var gagne = round2(bank * vpp), dejaR = round2(getWalletFor(pid).distributedEuros || 0), reste = round2(gagne - dejaR);
+    var MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+    function ymLbl(ym) { var q = String(ym).split('-'); return (MOIS[(+q[1] || 1) - 1] || '') + ' ' + q[0]; }
+    var out = '<div class="detail-panel" style="text-align:left">';
+    out += '<div class="detail-row"><span class="detail-name">🏆 Gagné au total (mois terminés)</span><span class="detail-pts">' + fmtEuros(gagne) + ' €</span></div>';
+    out += '<div class="detail-row"><span class="detail-name">📤 Déjà réparti</span><span class="detail-pts">− ' + fmtEuros(dejaR) + ' €</span></div>';
+    out += '<div class="detail-row"><span class="detail-name"><b>= Reste à répartir</b></span><span class="detail-pts"><b>' + fmtEuros(Math.max(0, reste)) + ' €</b></span></div>';
+    out += '<p class="points-note" style="margin:8px 0">Le gros montant du pot (en haut) est le mois <b>en cours</b> : il ne devient « à répartir » qu\'à la fin du mois.</p>';
+    var hist = getPocketMonthHistoryAll().filter(function(h) { return h.personId === pid; }).sort(function(a, b) { return a.ym < b.ym ? -1 : 1; });
+    out += '<div class="malus-history-title" style="text-align:left">Mois terminés</div>';
+    out += hist.length ? hist.map(function(h) { return '<div class="detail-row"><span class="detail-name">' + esc(ymLbl(h.ym)) + ' · ' + (h.result === 'won' ? 'gagné' : (h.result === 'lost' ? 'perdu' : 'neutre')) + '</span><span class="detail-pts">' + fmtEuros(h.euros || 0) + ' €</span></div>'; }).join('') : '<div class="detail-empty">Aucun mois enregistré.</div>';
+    var adj = getPocketAdjustAll().filter(function(a) { return a.personId === pid; });
+    var cnt = {}; adj.forEach(function(a) { cnt[a.id] = (cnt[a.id] || 0) + 1; });
+    out += '<div class="malus-history-title" style="text-align:left">Régularisations</div>';
+    out += adj.length ? adj.map(function(a) { return '<div class="detail-row"><span class="detail-name">' + esc(a.reason || '') + (cnt[a.id] > 1 ? ' ⚠️ en double' : '') + ' <span class="detail-date">(' + formatDDMM(a.date) + ')</span></span><span class="detail-pts">' + (a.pts > 0 ? '+' : '') + fmtEuros(round2(a.pts * vpp)) + ' €</span></div>'; }).join('') : '<div class="detail-empty">Aucune.</div>';
+    var rep = getDistribHistoryAll().filter(function(r) { return r.personId === pid && r.pot !== 'salaire'; });
+    var totRep = round2(rep.reduce(function(t, r) { return t + (r.epargneAmt || 0) + (r.detteAmt || 0) + (r.loisirsAmt || 0); }, 0));
+    out += '<div class="malus-history-title" style="text-align:left">Répartitions déjà faites</div>';
+    out += rep.length ? rep.map(function(r) { return '<div class="detail-row"><span class="detail-name">le ' + formatDDMM(r.date) + '</span><span class="detail-pts">' + fmtEuros(round2((r.epargneAmt || 0) + (r.detteAmt || 0) + (r.loisirsAmt || 0))) + ' €</span></div>'; }).join('') : '<div class="detail-empty">Aucune.</div>';
+    if (Math.abs(totRep - dejaR) > 0.02) out += '<p class="points-note" style="color:#c53030;margin:6px 0">⚠️ Les répartitions listées font ' + fmtEuros(totRep) + ' € mais le compteur « déjà réparti » indique ' + fmtEuros(dejaR) + ' €.</p>';
+    out += '<div class="malus-history-title" style="text-align:left">✏️ Ce n\'est pas le bon montant ?</div>';
+    out += '<label class="edit-date-label">Le reste à répartir devrait être (€)</label><input type="number" id="pot-fix-' + pid + '" min="0" step="0.01" value="' + Math.max(0, reste) + '">';
+    out += '<button class="dist-form-confirm" style="margin-top:6px" onclick="potFixRest(' + jsAttr(pid) + ')">Corriger (code parent)</button>';
+    out += '<p class="points-note" style="margin:6px 0">La correction apparaît dans ⚙️ Technique → Régularisations, et peut y être annulée (↺).</p>';
+    return out + '</div>';
+  }
+  function potFixRest(pid) {
+    var el = document.getElementById('pot-fix-' + pid); if (!el) return;
+    var want = round2(parseFloat(String(el.value || '').replace(',', '.')));
+    if (isNaN(want) || want < 0) { el.focus(); return; }
+    requireAdminCode(function() {
+      var ledger = settlePocketLedger(), bank = (ledger[pid] && ledger[pid].bank) || 0, vpp = pocketValuePerPoint(); if (!(vpp > 0)) return;
+      var trueRest = round2(bank * vpp - (getWalletFor(pid).distributedEuros || 0));
+      var deltaPts = (want - trueRest) / vpp;
+      if (Math.abs(deltaPts) < 0.0005) { renderPoints(); return; }
+      deltaPts = Math.max(deltaPts, -bank);   // le total gagné ne peut pas passer sous zéro
+      safetyTake('avant-correction-du-reste-a-repartir', { force: true });
+      creditPocketPoints(pid, deltaPts, 'Correction du reste à répartir (' + fmtEuros(Math.max(0, trueRest)) + ' € → ' + fmtEuros(want) + ' €)');
+      POT_WHY_OPEN = null;
+      renderPoints();
+    });
+  }
+
   function applyManualPocketCredit() {
     var personSel = document.getElementById('pocketCreditPerson');
     var ptsInput = document.getElementById('pocketCreditPts');
@@ -9338,10 +9439,12 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var FLAG_KEY = nsKey('mh_migration_tom_aout2026_v1');
     if (!localStorage.getItem(FLAG_KEY)) {
       localStorage.setItem(FLAG_KEY, '1');
-      if (PERSONS.some(function(p) { return p.id === 'tom'; })) {
+      var tomDejaCredite = getPocketAdjustAll().some(function(a) { return a.id === 'padj-tom-aout2026-presence'; });   // déjà créditée (sur un autre appareil) : on ne la recrédite JAMAIS
+      if (!tomDejaCredite && PERSONS.some(function(p) { return p.id === 'tom'; })) {
         creditPocketPoints('tom', 167, 'Présence différente en août (régularisation)', 'padj-tom-aout2026-presence');
       }
     }
+    try { pocketDedupAdjust(); } catch (eDd) {}
 
     // (04/09/2026) Un remboursement de 56 € de Léane avait été appliqué entièrement sur sa dette IPHONE 14
     // au lieu de respecter la règle "petites dettes en premier" (voir applyDebtPayment) — probablement à
@@ -10163,6 +10266,8 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
         } else if (available > 0.004) {
           out += '<button class="debt-add-btn" onclick="toggleDistributeForm(' + jsAttr(p.id) + ',' + jsAttr('menage') + ')">📤 Répartir le pot</button>';
         }
+        out += '<button class="detail-toggle-btn" onclick="togglePotWhy(' + jsAttr(p.id) + ')">' + (POT_WHY_OPEN === p.id ? '▲ Masquer' : '🔍 D\'où vient ce montant ?') + '</button>';
+        if (POT_WHY_OPEN === p.id) out += potWhyHtml(p.id, available);
         out += '</div>';
       }
       out += '</div>'; // fin .pot-details ménage
@@ -10511,7 +10616,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     if (period === 'daily') return;
     var d = getDoneLog();
     if (!d.start) d.start = todayISO();
-    d.list.push({ id: 'l' + Date.now() + Math.random().toString(36).slice(2, 6), p: personId, t: taskId, per: period, k: periodKey(period), d: todayISO() });
+    d.list.push({ id: 'l' + Date.now() + Math.random().toString(36).slice(2, 6), p: personId, t: taskId, per: period, k: periodKey(period), d: (PERIOD_VIEW_DATE || todayISO()) });
     saveDoneLog(d);
   }
   // Retire la dernière ligne (ou toutes si all) de cette tâche/personne pour la période EN COURS.
@@ -11977,9 +12082,8 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var o = jrGet(), rec = jrDayRec(o, pid, date);
     if (rec.validated) return;
     if (String(taskId).indexOf('ess:') === 0) {           // indispensable = vraie tâche de la maison : on la coche (points compris)
-      if (date !== todayISO() || (typeof dailyActiveDate === 'function' && dailyActiveDate() !== todayISO())) { alert('Cette tâche se coche le jour même.'); return; }
       var pr = String(taskId).split(':');
-      togglePerson(pr[1], pr.slice(2).join(':'), pid);
+      withPastDate(date, function() { togglePerson(pr[1], pr.slice(2).join(':'), pid); });   // jour passé : on coche dans la semaine / le mois de CE jour-là
       renderJourneeView(); return;
     }
     if (!o.days[pid]) o.days[pid] = {};
@@ -12213,7 +12317,8 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     // et doit toujours refléter le vrai jour présent) ni aucune autre section. On la réinitialise donc
     // systématiquement dès qu'on quitte "Tâches du jour", pour ne jamais laisser une coche ailleurs
     // s'écrire par erreur sur les données d'un jour passé.
-    if (view !== 'daily' && view !== 'today' && DAILY_VIEW_DATE) DAILY_VIEW_DATE = null;
+    if (view !== 'daily' && view !== 'today' && view !== 'afaire' && DAILY_VIEW_DATE) DAILY_VIEW_DATE = null;
+    if (view !== 'afaire') { AFAIRE_DATE = null; PERIOD_VIEW_DATE = null; }
     if (view !== 'today') TODAY_VIEW_DATE = null;
     if (view === 'today') DAILY_VIEW_DATE = (TODAY_VIEW_DATE && TODAY_VIEW_DATE < todayISO()) ? TODAY_VIEW_DATE : null;
     document.querySelectorAll('.view').forEach(function(v){ v.classList.remove('active'); });
