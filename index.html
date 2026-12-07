@@ -1892,17 +1892,20 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   function g(k) { try { return LS.getItem(k); } catch (e) { return null; } }
   function sv(k, v) { try { LS.setItem(k, v); } catch (e) {} }
   var qs = location.search || '';
+  // 🛡️ ?moi (« je suis Anaïs », sans mot de passe) n'est accepté que : (a) sur un appareil déjà désigné comme le sien (mot de passe « Je suis Anaïs » saisi un jour), ou (b) dans un lien tapé/enregistré SANS ?go= / ?kit=.
+  // Les liens envoyés depuis « Mon espace co-NAÎTRE » portent toujours ?go= : une cliente qui en reçoit un par erreur avec ?moi retombait dans la famille d'Anaïs (Paramètres compris).
+  var moiOk = /[?&]moi(=|&|$)/.test(qs) && ((function() { try { return window.localStorage.getItem('mh_owner_explicit') === '1'; } catch (e) { return false; } })() || !/[?&](go|kit)=/.test(qs));
   var force = /[?&]enfant(=|&|$)/.test(qs);   // ?enfant : afficher l'écran du code même sur le téléphone d'Anaïs (pour y connecter un enfant)
   var trust = null; try { trust = JSON.parse(g('mh_gate_v1') || 'null'); } catch (e) {}
   // 🔧 Réparation : un appareil d'Anaïs (marqué « propriétaire », ou ouvert avec ?moi) ne peut pas être l'appareil d'un enfant.
   // Les versions précédentes recopiaient la connexion d'un enfant sur tous les appareils : on l'efface ici.
   // (sauf si la connexion a été saisie SUR cet appareil : téléphone partagé entre Anaïs et son enfant → le code de l'enfant est gardé)
-  if (trust && trust.member && (/[?&]moi(=|&|$)/.test(location.search || '') || (g('mh_owner_v1') === '1' && g('mh_gate_origin') !== 'local'))) {
+  if (trust && trust.member && (moiOk || (g('mh_owner_v1') === '1' && g('mh_gate_origin') !== 'local'))) {
     try { LS.removeItem('mh_gate_v1'); LS.removeItem('mh_member_dev'); LS.removeItem('mh_gate_origin'); } catch (e) {}
     trust = null;
   }
   // 🏠 ?moi = « je suis Anaïs » : on oublie toute connexion de cliente restée sur cet appareil (test d'un code, appareil prêté…), pour retomber dans SON espace.
-  if (/[?&]moi(=|&|$)/.test(qs) && trust && trust.client) {
+  if (moiOk && trust && trust.client) {
     try { LS.removeItem('mh_gate_v1'); LS.removeItem('mh_client_dev'); LS.removeItem('mh_gate_origin'); LS.removeItem('mh_member_dev'); } catch (e) {}
     trust = null;
   }
@@ -1911,7 +1914,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   // l'espace racine = celui d'Anaïs, sans écran de code ni assistant : il passe donc par l'écran du code.
   var _cm = /[?&]client=([^&]+)/.exec(qs), _cv = ''; try { _cv = _cm ? decodeURIComponent(_cm[1]).toLowerCase().replace(/[^a-z0-9_-]/g, '') : ''; } catch (e) {}
   if (!force && _cv) return;
-  if (/[?&]moi(=|&|$)/.test(qs)) { sv('mh_owner_v1', '1'); sv('mh_owner_explicit', '1'); }   // Anaïs, nouvel appareil : ouvrir le lien avec ?moi une fois
+  if (moiOk) { sv('mh_owner_v1', '1'); sv('mh_owner_explicit', '1'); }   // Anaïs, nouvel appareil : ouvrir le lien avec ?moi une fois
   var owner = g('mh_owner_v1') === '1' && g('mh_owner_explicit') === '1';   // espace d'Anaïs : uniquement un appareil qu'elle a désigné elle-même
   // 🛡️ Correctif : un appareil qui a déjà servi à une cliente (code d'accès saisi, ou données « c_<code>_… ») n'est JAMAIS pris pour l'appareil d'Anaïs
   // sans qu'elle l'ait demandé elle-même (« Je suis Anaïs » ou ?moi). Avant, une cliente dont la connexion était retirée (code remplacé, longue absence…)
@@ -1919,7 +1922,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   var clientTrace = !!(trust && trust.client) || g('mh_client_dev') === '1';
   if (!clientTrace && LS) { try { for (var j = 0; j < LS.length; j++) { if (/^c_[a-z0-9_-]+_/.test(LS.key(j))) { clientTrace = true; break; } } } catch (e) {} }
   if (clientTrace) sv('mh_client_dev', '1');
-  if (clientTrace && !trust && g('mh_owner_explicit') !== '1' && !/[?&]moi(=|&|$)/.test(qs)) { owner = false; try { LS.removeItem('mh_owner_v1'); } catch (e) {} }
+  if (clientTrace && !trust && g('mh_owner_explicit') !== '1' && !moiOk) { owner = false; try { LS.removeItem('mh_owner_v1'); } catch (e) {} }
   if (false) {   // (ancienne reconnaissance automatique des appareils « de confiance » : supprimée, elle mélangeait clientes et propriétaire)        // appareil qui contient déjà son espace → de confiance (sauf appareil d'un enfant)
     try { for (var i = 0; i < LS.length; i++) { var k = LS.key(i); if (/^mh_/.test(k) && !/^mh_(gate|owner|build_seen|client_id|member_dev)/.test(k)) { owner = true; break; } } } catch (e) {}
     if (owner) sv('mh_owner_v1', '1');
