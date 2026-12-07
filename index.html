@@ -4617,7 +4617,71 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     try { var p = JSON.parse(localStorage.getItem(PLAN_KEY) || 'null'); if (p && typeof p === 'object') { p.weekly = p.weekly || {}; p.monthly = p.monthly || {}; return p; } } catch (e) {}
     return { on: false, weekly: {}, monthly: {} };
   }
-  function planSave(p) { localStorage.setItem(PLAN_KEY, JSON.stringify(p)); scheduleSyncPublish(); }
+  function planSave(p) { try { planSpreadRepeats(p, getTasksAll()); } catch (e) {} localStorage.setItem(PLAN_KEY, JSON.stringify(p)); scheduleSyncPublish(); }
+  // 🔁 Tâches qui se répètent plusieurs fois (ex. « 3 fois par semaine », « 4 fois par mois ») : chaque occurrence a son propre jour,
+  // réparti sur la période pour que tout soit fait avant la fin. weekly : pl.ra / pl.rs = liste des jours (avec / sans enfants) ;
+  // monthly : pl.occ = [{w,d},…]. pl.a / pl.s / pl.w / pl.d restent la 1re occurrence (compatibilité avec le reste de l'appli).
+  function planSpreadDays(first, n, allowed) {
+    var L = allowed.length, st = allowed.indexOf(first), out = [], i;
+    if (st < 0 || n > L) { allowed = [1, 2, 3, 4, 5, 6, 7]; L = 7; st = allowed.indexOf(first); if (st < 0) st = 0; }
+    n = Math.min(n, L);
+    for (i = 0; i < n; i++) out.push(allowed[(st + Math.floor(i * L / n)) % L]);
+    return out.sort(function(x, y) { return x - y; });
+  }
+  function planSpreadMonthly(w0, d0, n) {
+    var out = [], cnt = {}, i, k, d, j;
+    for (i = 0; i < n; i++) {
+      var w = ((w0 - 1) + Math.floor(i * 4 / n)) % 4 + 1; k = cnt[w] || 0; cnt[w] = k + 1; d = d0;
+      for (j = 0; j < k; j++) d = ((d - 1 + 2) % 7) + 1;
+      out.push({ w: w, d: d });
+    }
+    return out.sort(function(x, y) { return x.w - y.w || x.d - y.d; });
+  }
+  function planSpreadRepeats(plan, all) {
+    (all.weekly || []).forEach(function(t) {
+      var pl = plan.weekly && plan.weekly[t.id]; if (!pl) return; var n = (t.repeat > 1) ? Math.min(t.repeat, 7) : 1;
+      ['a', 's'].forEach(function(m) {
+        var key = 'r' + m, f = pl[m];
+        if (n <= 1 || !f || f === 8) { if (pl[key]) delete pl[key]; return; }
+        var arr = pl[key];
+        if (Array.isArray(arr) && arr.length === n && arr.every(function(v) { return v >= 1 && v <= 7; })) { pl[m] = arr[0]; return; }
+        pl[key] = planSpreadDays(f, n, m === 'a' ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5, 6, 7]); pl[m] = pl[key][0];
+      });
+    });
+    (all.monthly || []).forEach(function(t) {
+      var pl = plan.monthly && plan.monthly[t.id]; if (!pl) return; var n = (t.repeat > 1) ? Math.min(t.repeat, 10) : 1;
+      if (n <= 1 || !pl.w || !pl.d) { if (pl.occ) delete pl.occ; return; }
+      var o = pl.occ;
+      if (Array.isArray(o) && o.length === n && o.every(function(x) { return x && x.w >= 1 && x.w <= 5 && x.d >= 1 && x.d <= 7; })) { pl.w = o[0].w; pl.d = o[0].d; return; }
+      pl.occ = planSpreadMonthly(pl.w, pl.d, n);
+    });
+    return plan;
+  }
+  // Remet à jour le programme quand le nombre de fois d'une tâche a changé (appelé à l'affichage ; n'enregistre que s'il y a du nouveau)
+  function planSyncRepeats() {
+    try {
+      var p = planGet(), before = JSON.stringify(p);
+      planSpreadRepeats(p, getTasksAll());
+      if (JSON.stringify(p) !== before) planSave(p);
+    } catch (e) {}
+  }
+  // Toutes les dates prévues d'une tâche dans la semaine / le mois de dateStr (une seule date pour une tâche qui ne se répète pas)
+  function planOccDates(period, pl, dateStr) {
+    var out = [];
+    if (period === 'weekly') {
+      var free = planKidFree(isoWeekKeyForDate(dateStr)), main = free ? pl.s : pl.a, arr = free ? pl.rs : pl.ra;
+      if (!main || main === 8) return main === 8 ? [dateStr] : [];
+      var base = weekStartOfDate(dateStr), st = weekStartCfg().day;
+      (Array.isArray(arr) && arr.length > 1 ? arr : [main]).forEach(function(x) { out.push(addDaysISO(base, (x - st + 7) % 7)); });
+    } else {
+      (Array.isArray(pl.occ) && pl.occ.length > 1 ? pl.occ : [{ w: pl.w, d: pl.d }]).forEach(function(o) { var d = planMonthlyOne(o, dateStr); if (d) out.push(d); });
+    }
+    return out.sort();
+  }
+  function planPickDate(ds, dateStr) {
+    if (!ds.length) return null; if (ds.indexOf(dateStr) >= 0) return dateStr;
+    var nxt = ds.filter(function(d) { return d > dateStr; })[0]; return nxt || ds[ds.length - 1];
+  }
   // Début (YYYY-MM-DD) de la semaine qui contient dateStr, selon le jour de début choisi
   function weekStartOfDate(dateStr) { return addDaysISO(dateStr, -((planDow(dateStr) - weekStartCfg().day + 7) % 7)); }
   function planDow(dateStr) { var q = dateStr.split('-').map(Number); return ((new Date(q[0], q[1] - 1, q[2]).getDay() + 6) % 7) + 1; }
@@ -4628,21 +4692,27 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   }
   // Date (YYYY-MM-DD) du jour prévu pour une tâche hebdo, dans la semaine de dateStr
   function planWeeklyDate(pl, dateStr) {
-    var wk = isoWeekKeyForDate(dateStr), dow = planKidFree(wk) ? pl.s : pl.a;
+    var wk = isoWeekKeyForDate(dateStr), free = planKidFree(wk), dow = free ? pl.s : pl.a, arr = free ? pl.rs : pl.ra;
     if (!dow) return null;
     if (dow === 8) return dateStr; // « Tous les jours » : prévue chaque jour de la semaine
+    if (Array.isArray(arr) && arr.length > 1) return planPickDate(planOccDates('weekly', pl, dateStr), dateStr);   // plusieurs fois : le jour d'une occurrence, sinon la prochaine
     return addDaysISO(weekStartOfDate(dateStr), (dow - weekStartCfg().day + 7) % 7);
   }
   // Date prévue d'une tâche mensuelle dans le mois de dateStr : le jour « d » du bloc de 7 jours n° « w »
-  function planMonthlyDate(pl, dateStr) {
-    if (!pl || !pl.w || !pl.d) return null;
-    var q = dateStr.split('-').map(Number), start = 7 * (pl.w - 1) + 1;
+  function planMonthlyOne(o, dateStr) {
+    if (!o || !o.w || !o.d) return null;
+    var q = dateStr.split('-').map(Number), start = 7 * (o.w - 1) + 1;
     for (var day = start; day < start + 7; day++) {
       if (day > daysInMonth(q[0], q[1] - 1)) break;
       var ds = q[0] + '-' + pad2(q[1]) + '-' + pad2(day);
-      if (planDow(ds) === pl.d) return ds;
+      if (planDow(ds) === o.d) return ds;
     }
     return null;
+  }
+  function planMonthlyDate(pl, dateStr) {
+    if (!pl || !pl.w || !pl.d) return null;
+    if (Array.isArray(pl.occ) && pl.occ.length > 1) return planPickDate(planOccDates('monthly', pl, dateStr), dateStr);
+    return planMonthlyOne(pl, dateStr);
   }
   // ── ↪ Report automatique : une tâche hebdo (ou mensuelle) prévue la semaine (le mois) dernier(e) et PAS cochée
   //    reste à faire dans la nouvelle semaine (le nouveau mois) au lieu de disparaître. Rien n'est enregistré :
@@ -4675,6 +4745,15 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var plan = planGet(); if (!plan.on) return null;
     var today = todayISO(), pl = (period === 'weekly' ? plan.weekly : period === 'monthly' ? plan.monthly : {})[taskId];
     if (!pl) return null;
+    var rtask = (getTasksAll()[period] || []).filter(function(x) { return x.id === taskId; })[0];
+    if (rtask && REPEAT_MAX[period] && rtask.repeat > 1 && (period === 'weekly' || period === 'monthly')) {
+      var occ = planOccDates(period, pl, today); if (!occ.length) return null;
+      var elapsed = occ.filter(function(d) { return d <= today; }).length, chkR = getChecksForRealToday(period)[taskId] || [], done = 0;
+      PERSONS.forEach(function(pp) { done = Math.max(done, countInArray(chkR, pp.id)); });
+      if (done >= rtask.repeat) return false;           // toutes les fois sont faites
+      if (elapsed > done) return true;                  // une occurrence est arrivée (ou en retard) et pas encore faite
+      return planCarried(period, taskId);
+    }
     var planned = period === 'weekly' ? planWeeklyDate(pl, today) : planMonthlyDate(pl, today);
     if (!planned) return null;
     if (planned === today) return true;
@@ -4690,9 +4769,15 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var carriedBadge = planCarried(period, taskId) ? ' <span class="repeat-badge" style="background:#FBE9DF" title="Pas faite la période précédente : elle reste à faire">↪ reportée ' + (period === 'weekly' ? 'de la semaine dernière' : 'du mois dernier') + '</span>' : '';
     if (period === 'weekly') {
       var a = pl.a ? PLAN_DAYS[pl.a] : '', s = pl.s ? PLAN_DAYS[pl.s] : '';
+      if ((pl.ra && pl.ra.length > 1) || (pl.rs && pl.rs.length > 1)) {
+        var nm = function(l) { return l && l.length > 1 ? l.map(function(x) { return PLAN_DAYS[x].slice(0, 3); }).join(' · ') : ''; };
+        var ta = nm(pl.ra) || a, ts = nm(pl.rs) || s;
+        return carriedBadge + ' <span class="repeat-badge" title="Jours prévus au programme">🗓️ ' + (ta === ts ? ta : (ta || '—') + ' / ' + (ts || '—')) + '</span>';
+      }
       if (!a && !s) return '';
       return carriedBadge + ((!a && !s) ? '' : ' <span class="repeat-badge" title="Jour prévu au programme">🗓️ ' + (a === s ? a : (a || '—') + ' / ' + (s || '—')) + '</span>');
     }
+    if (pl.occ && pl.occ.length > 1) return carriedBadge + ' <span class="repeat-badge" title="Jours prévus au programme">🗓️ ' + pl.occ.map(function(o) { return 'sem. ' + o.w + ' ' + PLAN_DAYS[o.d].slice(0, 3); }).join(' · ') + '</span>';
     return carriedBadge + (pl.w && pl.d ? ' <span class="repeat-badge" title="Jour prévu au programme">🗓️ sem. ' + pl.w + ' · ' + PLAN_DAYS[pl.d] + '</span>' : '');
   }
 
@@ -4743,6 +4828,89 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     });
     return plan;
   }
+
+  // ── 🎲 Répartition AU HASARD, en un clic : toutes les tâches hebdo (jour de la semaine) et mensuelles (semaine du mois + jour)
+  // sont placées automatiquement, de façon équilibrée (on évite d'empiler les grosses tâches le même jour). Chaque clic donne une
+  // autre semaine. keepExisting = true : on ne place que les tâches qui n'ont pas encore de jour et on garde les autres telles quelles.
+  function planRand(n) { return Math.floor(Math.random() * n); }
+  function planPick(arr) { return arr[planRand(arr.length)]; }
+  function planGenerateRandom(keepExisting) {
+    var all = getTasksAll(), old = planGet(), plan = { on: true, weekly: {}, monthly: {}, generatedAt: new Date().toISOString() };
+    if (keepExisting && old) { plan.weekly = JSON.parse(JSON.stringify(old.weekly || {})); plan.monthly = JSON.parse(JSON.stringify(old.monthly || {})); }
+    var weekly = (all.weekly || []).slice(), monthly = (all.monthly || []).slice();
+    // mélange (Fisher-Yates) puis gros d'abord : le hasard joue sur l'ordre et sur les ex æquo, l'équilibre sur les points
+    function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = planRand(i + 1), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+    var modes = [{ k: 'a', allowed: [1, 2, 3, 4, 5, 6] }, { k: 's', allowed: [1, 2, 3, 4, 5, 6, 7] }];
+    modes.forEach(function(m) {
+      var load = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0 };
+      weekly.forEach(function(t) { var pl = plan.weekly[t.id]; if (pl && pl[m.k] && load[pl[m.k]] !== undefined) load[pl[m.k]] += (t.pts || 1); });
+      var todo = weekly.filter(function(t) { var pl = plan.weekly[t.id]; return !(pl && pl[m.k]); });
+      shuffle(todo).sort(function(x, y) { return ((y.pts || 1) >= 4 ? 1 : 0) - ((x.pts || 1) >= 4 ? 1 : 0); });   // les grosses tâches d'abord
+      todo.forEach(function(t) {
+        var pts = t.pts || 1, day;
+        if (t.grp === 'jardin') day = 6;                                    // le jardin reste le samedi
+        else {
+          var min = Math.min.apply(null, m.allowed.map(function(d) { return load[d]; }));
+          var cand = m.allowed.filter(function(d) { return load[d] <= min + Math.max(2, pts); });
+          day = planPick(cand.length ? cand : m.allowed);
+        }
+        load[day] += pts;
+        if (!plan.weekly[t.id]) plan.weekly[t.id] = {};
+        plan.weekly[t.id][m.k] = day;
+      });
+    });
+    var wLoad = [0, 0, 0, 0], dCount = [{}, {}, {}, {}];
+    monthly.forEach(function(t) { var pl = plan.monthly[t.id]; if (pl && pl.w && pl.d && pl.w <= 4) { wLoad[pl.w - 1] += (t.pts || 1); dCount[pl.w - 1][pl.d] = (dCount[pl.w - 1][pl.d] || 0) + 1; } });
+    var mTodo = monthly.filter(function(t) { var pl = plan.monthly[t.id]; return !(pl && pl.w && pl.d); });
+    shuffle(mTodo).sort(function(x, y) { return ((y.pts || 1) >= 4 ? 1 : 0) - ((x.pts || 1) >= 4 ? 1 : 0); });
+    mTodo.forEach(function(t) {
+      var pts = t.pts || 1, minW = Math.min.apply(null, wLoad);
+      var wc = [0, 1, 2, 3].filter(function(i) { return wLoad[i] <= minW + Math.max(2, pts); }), w = planPick(wc);
+      var day;
+      if (t.grp === 'jardin') day = 6;
+      else {
+        var days = [1, 2, 3, 4, 5], mn = Math.min.apply(null, days.map(function(d) { return dCount[w][d] || 0; }));
+        day = planPick(days.filter(function(d) { return (dCount[w][d] || 0) === mn; }));
+      }
+      dCount[w][day] = (dCount[w][day] || 0) + 1; wLoad[w] += pts;
+      plan.monthly[t.id] = { w: w + 1, d: day };
+    });
+    return plan;
+  }
+  function planGenerateRandomAsk(keepExisting) {
+    var all = getTasksAll(), n = (all.weekly || []).length + (all.monthly || []).length;
+    if (!n) { try { mhToast('Ajoute d\'abord des tâches hebdo ou mensuelles dans « Tâches ménagères »'); } catch (e) {} return; }
+    if (!keepExisting && planGet().on && Object.keys(planGet().weekly).length && !window.confirm('Tout répartir de nouveau au hasard ? Les jours que tu as choisis seront remplacés par une nouvelle répartition. Tes tâches, tes points et tes cases cochées ne changent pas.')) return;
+    planSave(planGenerateRandom(!!keepExisting));
+    SEM_EDIT = false;
+    planRerender();
+    try { renderToday(); } catch (e) {} try { renderHomeTiles(); } catch (e) {}
+    try { mhToast('🎲 Ta semaine est répartie au hasard — « Régler ma semaine » pour changer un jour, ou relance pour une autre répartition'); } catch (e) {}
+  }
+
+  // 🔁 Le programme SUIT le jour où tu coches : quand une tâche hebdo est cochée un jour, elle revient la semaine d'après CE jour-là ;
+  // une tâche mensuelle revient le mois d'après à la même semaine du mois et au même jour de la semaine. Activé par défaut
+  // (plan.follow), désactivable. Les tâches « tous les jours » et celles qui se répètent plusieurs fois par période ne bougent pas.
+  function planFollowOn() { var p = planGet(); return !!p.on && p.follow !== false; }
+  function planFollowChecked(period, taskId, dateStr) {
+    if (period !== 'weekly' && period !== 'monthly') return;
+    var plan = planGet(); if (!plan.on || plan.follow === false) return;
+    var task = (getTasksAll()[period] || []).filter(function(x) { return x.id === taskId; })[0];
+    if (!task || (REPEAT_MAX[period] && task.repeat > 1)) return;
+    var dow = planDow(dateStr), changed = false, label = '';
+    if (period === 'weekly') {
+      var pl = plan.weekly[taskId]; if (!pl) return;
+      var mode = planKidFree(isoWeekKeyForDate(dateStr)) ? 's' : 'a';
+      if (!pl[mode] || pl[mode] === 8) return;          // pas de jour fixe / tous les jours : on ne touche à rien
+      if (pl[mode] !== dow) { pl[mode] = dow; changed = true; label = 'chaque semaine le ' + PLAN_DAYS[dow].toLowerCase(); }
+    } else {
+      var pm = plan.monthly[taskId]; if (!pm || !pm.w || !pm.d) return;
+      var dayOfMonth = parseInt(dateStr.split('-')[2], 10), w = Math.min(4, Math.ceil(dayOfMonth / 7));
+      if (pm.w !== w || pm.d !== dow) { pm.w = w; pm.d = dow; changed = true; label = 'chaque mois, semaine ' + w + ', le ' + PLAN_DAYS[dow].toLowerCase(); }
+    }
+    if (changed) { planSave(plan); try { mhToast('🔁 Elle reviendra ' + label); } catch (e) {} }
+  }
+  function planToggleFollow() { var p = planGet(); p.follow = (p.follow === false); planSave(p); planRerender(); try { mhToast(p.follow ? '🔁 Le programme suit maintenant le jour où tu coches' : '⏸️ Les jours du programme ne bougent plus quand tu coches'); } catch (e) {} }
   function planGenerateAsk() {
     var had = planGet().on;
     if (had && !window.confirm('Recréer tout le programme à partir de tes tâches actuelles ? Les jours que tu as choisis à la main seront remplacés. Tes tâches, tes points et tes cases cochées ne changent pas.')) return;
@@ -4762,6 +4930,15 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   function planSetMonthly(taskId, field, val) {
     var p = planGet(); if (!p.monthly[taskId]) p.monthly[taskId] = { w: 1, d: 2 };
     p.monthly[taskId][field] = parseInt(val, 10) || 0; planSave(p); planRerender(); try { renderToday(); } catch (e) {}
+  }
+  function planSetWeeklyOcc(taskId, mode, i, val) {
+    var p = planGet(), pl = p.weekly[taskId]; if (!pl) return; var key = 'r' + mode, arr = pl[key];
+    if (!Array.isArray(arr)) return;
+    arr[i] = parseInt(val, 10) || arr[i]; pl[mode] = arr[0]; planSave(p); planRerender(); try { renderToday(); } catch (e) {}
+  }
+  function planSetMonthlyOcc(taskId, i, field, val) {
+    var p = planGet(), pl = p.monthly[taskId]; if (!pl || !Array.isArray(pl.occ) || !pl.occ[i]) return;
+    pl.occ[i][field] = parseInt(val, 10) || pl.occ[i][field]; pl.w = pl.occ[0].w; pl.d = pl.occ[0].d; planSave(p); planRerender(); try { renderToday(); } catch (e) {}
   }
   function planSetViewMode(m) { PLAN_VIEW_MODE = m; planRerender(); }
   function planToggleThisWeek() {
@@ -5020,6 +5197,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   }
   function renderMaSemaine() {
     var el = document.getElementById('view-semaine'); if (!el) return;
+    planSyncRepeats();
     var plan = planGet(), all = getTasksAll(), mon = semMonday(), sun = addDaysISO(mon, 6), wk = isoWeekKeyForDate(mon), free = planKidFree(wk), kids = ficheChildren(), today = todayISO();
     var tr = trGet();
     var out = '<div class="back-link" onclick="showView(\'taches\', null)">‹ Tâches ménagères</div>';
@@ -5029,7 +5207,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
       '<div style="text-align:center;font-weight:800;flex:1;min-width:0">Du ' + esc(trDateLabel(mon)) + '<br>au ' + esc(trDateLabel(sun)) + (SEM_OFFSET === 0 ? ' <span class="repeat-badge">cette semaine</span>' : '') + '</div>' +
       '<button class="backup-btn-copy" style="flex:none" onclick="semSetOffset(' + (SEM_OFFSET + 1) + ')">›</button></div>';
     var hasRecurring = (all.weekly || []).length + (all.monthly || []).length > 0;
-    if (plan.on && hasRecurring) out += '<div style="margin:-2px 0 8px"><button class="backup-btn-copy" onclick="semEdit(' + (SEM_EDIT ? 'false' : 'true') + ')" style="font-weight:800">' + (SEM_EDIT ? '✅ Terminé — revoir ma semaine' : '✏️ Régler ma semaine (choisir le jour de mes tâches)') + '</button></div>';
+    if (plan.on && hasRecurring) out += '<div style="margin:-2px 0 8px"><button class="backup-btn-copy" onclick="semEdit(' + (SEM_EDIT ? 'false' : 'true') + ')" style="font-weight:800">' + (SEM_EDIT ? '✅ Terminé — revoir ma semaine' : '✏️ Régler ma semaine (choisir le jour de mes tâches)') + '</button> <button class="backup-btn-copy" onclick="planGenerateRandomAsk()" style="font-weight:800">🎲 Tout mélanger au hasard</button></div>';
     var topCards = '<div class="cat-block"><div class="task-card" style="cursor:default"><div class="task-row-top"><div class="task-text">' + (free ? '🌿 Semaine <b>sans</b> les enfants' : '👨‍👧 Semaine <b>avec</b> les enfants') + '</div></div>' +
       (kids.length ? '<div style="margin-top:8px"><button class="backup-btn-copy" onclick="semToggleKids(' + jsAttr(wk) + ')">' + (free ? '👨‍👧 Les enfants sont là cette semaine-là' : '🌿 Les enfants ne sont pas là cette semaine-là') + '</button></div>' : '') + '</div></div>';
     topCards += presenceGridHtml(mon);
@@ -5046,11 +5224,11 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
       } else {
         out += '<div class="cat-block"><div class="task-card" style="cursor:default;background:#F3F6EC"><div class="task-text" style="font-weight:800">🗓️ Prépare ta semaine</div>' +
           '<p class="points-note" style="margin:6px 0 8px">Tu as ' + (all.weekly || []).length + ' tâche' + ((all.weekly || []).length > 1 ? 's' : '') + ' hebdo et ' + (all.monthly || []).length + ' tâche' + ((all.monthly || []).length > 1 ? 's' : '') + ' mensuelle' + ((all.monthly || []).length > 1 ? 's' : '') + '. Choisis le jour de chacune, ou laisse l\'appli te proposer une semaine équilibrée (tu pourras tout changer ensuite).</p>' +
-          '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="edit-save" onclick="semStartAuto()">✨ Me proposer une semaine</button><button class="backup-btn-copy" onclick="semStartManual()">✏️ Je choisis moi-même les jours</button></div></div></div>';
+          '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="edit-save" onclick="planGenerateRandomAsk()">🎲 Répartir au hasard, en un clic</button><button class="backup-btn-copy" onclick="semStartAuto()">✨ Me proposer une semaine équilibrée</button><button class="backup-btn-copy" onclick="semStartManual()">✏️ Je choisis moi-même les jours</button></div></div></div>';
       }
     } else if (hasRecurring) {
       var nun = semUnplanned(plan, all);
-      if (nun) out += '<p class="points-note" style="margin:6px 0"><b>' + nun + '</b> tâche' + (nun > 1 ? 's n\'ont' : ' n\'a') + ' pas encore de jour. <a href="#" onclick="semEdit(true);return false" style="color:var(--green,#3F5D46);font-weight:700">Choisir leur jour</a></p>';
+      if (nun) out += '<p class="points-note" style="margin:6px 0"><b>' + nun + '</b> tâche' + (nun > 1 ? 's n\'ont' : ' n\'a') + ' pas encore de jour. <a href="#" onclick="semEdit(true);return false" style="color:var(--green,#3F5D46);font-weight:700">Choisir leur jour</a> · <a href="#" onclick="planGenerateRandomAsk(true);return false" style="color:var(--green,#3F5D46);font-weight:700">🎲 Les placer au hasard</a></p>';
     }
     out += topCards + weekStartCardHtml();
     if (plan.on && SEM_OFFSET === 0) {
@@ -5112,6 +5290,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   function renderPlanningView() { var el = document.getElementById('view-planning'); if (!el) return; el.innerHTML = planBuild(false); }
   // Éditeur du programme : utilisé dans « Programme de la semaine » (inline=false) ET directement dans « Ma semaine » (inline=true)
   function planBuild(inline) {
+    planSyncRepeats();
     var plan = planGet(), all = getTasksAll(), wk = isoWeekKeyForDate(weekNowISO()), free = planKidFree(wk), kids = ficheChildren();
     if (!PLAN_VIEW_MODE) PLAN_VIEW_MODE = free ? 's' : 'a';
     var out = inline ? '' : '<div class="back-link" onclick="showView(\'taches\', null)">‹ Tâches ménagères</div>';
@@ -5123,6 +5302,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     if (!plan.on) {
       out += (Object.keys(plan.weekly).length ? 'Le programme est <b>désactivé</b>.' : 'Pas encore de programme.') + '</div></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'
         + '<button class="backup-btn-copy" onclick="planGenerateAsk()">✨ Créer le programme à partir de mes tâches</button>'
+        + '<button class="edit-save" onclick="planGenerateRandomAsk()">🎲 Répartir au hasard, en un clic</button>'
         + (Object.keys(plan.weekly).length ? '<button class="backup-btn-copy" onclick="planOn()">▶️ Réactiver</button>' : '') + '</div></div></div>';
       return out;
     }
@@ -5130,6 +5310,8 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     out += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'
       + (kids.length ? '<button class="backup-btn-copy" onclick="planToggleThisWeek()">' + (free ? '👨‍👧 Les enfants sont là cette semaine' : '🌿 Cette semaine, les enfants sont partis') + '</button>' : '')
       + '<button class="backup-btn-copy" onclick="planGenerateAsk()">🔄 Recréer le programme</button>'
+      + '<button class="backup-btn-copy" onclick="planGenerateRandomAsk()">🎲 Tout mélanger au hasard</button>'
+      + '<button class="backup-btn-copy" onclick="planToggleFollow()" title="Quand tu coches une tâche un autre jour que prévu, elle revient ce jour-là la semaine (le mois) d\'après">' + (plan.follow === false ? '⏸️ Suivre le jour coché : non' : '🔁 Suivre le jour coché : oui') + '</button>'
       + '<button class="backup-btn-copy" onclick="planOff()">⏸️ Désactiver</button></div></div></div>';
     // ── Semaine type ──
     var m = PLAN_VIEW_MODE;
@@ -5149,7 +5331,15 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
       if (!list.length) out += '<div class="today-empty" style="padding:6px 0">Rien de prévu.</div>';
       list.forEach(function(task) {
         out += '<div class="task-card" style="cursor:default"><div class="task-row-top"><div class="task-text">' + esc(task.text) + ' <span class="pts-badge">⭐ ' + (task.pts || 0) + '</span>' + (task.repeat > 1 ? ' <span class="repeat-badge">🔁 x' + task.repeat + '/semaine</span>' : '') + '</div>'
-          + planSelectHtml(dayOpts, di, 'planSetWeekly(' + jsAttr(task.id) + ',' + jsAttr(m) + ',this.value)') + '</div></div>';
+          + (function() {
+              var pl2 = plan.weekly[task.id], arr = pl2 && pl2['r' + m];
+              if (Array.isArray(arr) && arr.length > 1) {
+                var dOpt = [1, 2, 3, 4, 5, 6, 7].map(function(d) { return [d, PLAN_DAYS[d]]; }), h2 = '';
+                arr.forEach(function(dv, oi) { h2 += '<span style="display:inline-flex;align-items:center;gap:4px;margin:2px 4px 2px 0"><span class="points-note" style="margin:0">' + (oi + 1) + 'ʳᵉ</span>' + planSelectHtml(dOpt, dv, 'planSetWeeklyOcc(' + jsAttr(task.id) + ',' + jsAttr(m) + ',' + oi + ',this.value)') + '</span>'; });
+                return '<div style="margin-top:6px">' + h2 + '</div>';
+              }
+              return planSelectHtml(dayOpts, di, 'planSetWeekly(' + jsAttr(task.id) + ',' + jsAttr(m) + ',this.value)');
+            })() + '</div></div>';
       });
       out += '</div>';
     }
@@ -5180,7 +5370,9 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
       ml.sort(function(x, y) { return plan.monthly[x.id].d - plan.monthly[y.id].d; }).forEach(function(task) {
         var pl = plan.monthly[task.id], nd = planMonthlyDate(pl, td);
         out += '<div class="task-card" style="cursor:default"><div class="task-row-top"><div class="task-text">' + esc(task.text) + ' <span class="pts-badge">⭐ ' + (task.pts || 0) + '</span>' + (nd ? ' <span class="repeat-badge">' + formatDDMM(nd) + '</span>' : '') + '</div>'
-          + planSelectHtml(wOpts, pl.w, 'planSetMonthly(' + jsAttr(task.id) + ',\'w\',this.value)') + planSelectHtml(dOpts2, pl.d, 'planSetMonthly(' + jsAttr(task.id) + ',\'d\',this.value)') + '</div></div>';
+          + (Array.isArray(pl.occ) && pl.occ.length > 1
+              ? '<div style="margin-top:6px">' + pl.occ.map(function(o, oi) { return '<span style="display:inline-flex;align-items:center;gap:4px;margin:2px 6px 2px 0"><span class="points-note" style="margin:0">' + (oi + 1) + 'ʳᵉ</span>' + planSelectHtml([1, 2, 3, 4].map(function(w2) { return [w2, 'Sem. ' + w2]; }), Math.min(o.w, 4), 'planSetMonthlyOcc(' + jsAttr(task.id) + ',' + oi + ',\'w\',this.value)') + planSelectHtml([1, 2, 3, 4, 5, 6, 7].map(function(d2) { return [d2, PLAN_DAYS[d2]]; }), o.d, 'planSetMonthlyOcc(' + jsAttr(task.id) + ',' + oi + ',\'d\',this.value)') + '</span>'; }).join('') + '</div>'
+              : planSelectHtml(wOpts, pl.w, 'planSetMonthly(' + jsAttr(task.id) + ',\'w\',this.value)') + planSelectHtml(dOpts2, pl.d, 'planSetMonthly(' + jsAttr(task.id) + ',\'d\',this.value)')) + '</div></div>';
       });
       out += '</div>';
     }
@@ -7634,6 +7826,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     return trGet().some(function(x) { return x.taskId === taskId && x.period === period && x.date === date && (x.persons || []).length; });
   }
   function renderToday() {
+    planSyncRepeats();
     var all = getTasksAll();
     var today = todayISO(), D = todayViewDate(), isToday = (D === today), isFuture = D > today;
     var tv = document.getElementById('view-today');
@@ -10681,6 +10874,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     if (!d.start) d.start = todayISO();
     d.list.push({ id: 'l' + Date.now() + Math.random().toString(36).slice(2, 6), p: personId, t: taskId, per: period, k: periodKey(period), d: (PERIOD_VIEW_DATE || todayISO()) });
     saveDoneLog(d);
+    if (period === 'weekly' || period === 'monthly') { try { planFollowChecked(period, taskId, PERIOD_VIEW_DATE || todayISO()); } catch (e) {} }
   }
   // Retire la dernière ligne (ou toutes si all) de cette tâche/personne pour la période EN COURS.
   function unlogDone(period, taskId, personId, all) {
