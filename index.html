@@ -1892,20 +1892,17 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   function g(k) { try { return LS.getItem(k); } catch (e) { return null; } }
   function sv(k, v) { try { LS.setItem(k, v); } catch (e) {} }
   var qs = location.search || '';
-  // 🛡️ ?moi (« je suis Anaïs », sans mot de passe) n'est accepté que : (a) sur un appareil déjà désigné comme le sien (mot de passe « Je suis Anaïs » saisi un jour), ou (b) dans un lien tapé/enregistré SANS ?go= / ?kit=.
-  // Les liens envoyés depuis « Mon espace co-NAÎTRE » portent toujours ?go= : une cliente qui en reçoit un par erreur avec ?moi retombait dans la famille d'Anaïs (Paramètres compris).
-  var moiOk = /[?&]moi(=|&|$)/.test(qs) && ((function() { try { return window.localStorage.getItem('mh_owner_explicit') === '1'; } catch (e) { return false; } })() || !/[?&](go|kit)=/.test(qs));
   var force = /[?&]enfant(=|&|$)/.test(qs);   // ?enfant : afficher l'écran du code même sur le téléphone d'Anaïs (pour y connecter un enfant)
   var trust = null; try { trust = JSON.parse(g('mh_gate_v1') || 'null'); } catch (e) {}
   // 🔧 Réparation : un appareil d'Anaïs (marqué « propriétaire », ou ouvert avec ?moi) ne peut pas être l'appareil d'un enfant.
   // Les versions précédentes recopiaient la connexion d'un enfant sur tous les appareils : on l'efface ici.
   // (sauf si la connexion a été saisie SUR cet appareil : téléphone partagé entre Anaïs et son enfant → le code de l'enfant est gardé)
-  if (trust && trust.member && (moiOk || (g('mh_owner_v1') === '1' && g('mh_gate_origin') !== 'local'))) {
+  if (trust && trust.member && (/[?&]moi(=|&|$)/.test(location.search || '') || (g('mh_owner_v1') === '1' && g('mh_gate_origin') !== 'local'))) {
     try { LS.removeItem('mh_gate_v1'); LS.removeItem('mh_member_dev'); LS.removeItem('mh_gate_origin'); } catch (e) {}
     trust = null;
   }
   // 🏠 ?moi = « je suis Anaïs » : on oublie toute connexion de cliente restée sur cet appareil (test d'un code, appareil prêté…), pour retomber dans SON espace.
-  if (moiOk && trust && trust.client) {
+  if (/[?&]moi(=|&|$)/.test(qs) && trust && trust.client) {
     try { LS.removeItem('mh_gate_v1'); LS.removeItem('mh_client_dev'); LS.removeItem('mh_gate_origin'); LS.removeItem('mh_member_dev'); } catch (e) {}
     trust = null;
   }
@@ -1914,7 +1911,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   // l'espace racine = celui d'Anaïs, sans écran de code ni assistant : il passe donc par l'écran du code.
   var _cm = /[?&]client=([^&]+)/.exec(qs), _cv = ''; try { _cv = _cm ? decodeURIComponent(_cm[1]).toLowerCase().replace(/[^a-z0-9_-]/g, '') : ''; } catch (e) {}
   if (!force && _cv) return;
-  if (moiOk) { sv('mh_owner_v1', '1'); sv('mh_owner_explicit', '1'); }   // Anaïs, nouvel appareil : ouvrir le lien avec ?moi une fois
+  if (/[?&]moi(=|&|$)/.test(qs)) { sv('mh_owner_v1', '1'); sv('mh_owner_explicit', '1'); }   // Anaïs, nouvel appareil : ouvrir le lien avec ?moi une fois
   var owner = g('mh_owner_v1') === '1' && g('mh_owner_explicit') === '1';   // espace d'Anaïs : uniquement un appareil qu'elle a désigné elle-même
   // 🛡️ Correctif : un appareil qui a déjà servi à une cliente (code d'accès saisi, ou données « c_<code>_… ») n'est JAMAIS pris pour l'appareil d'Anaïs
   // sans qu'elle l'ait demandé elle-même (« Je suis Anaïs » ou ?moi). Avant, une cliente dont la connexion était retirée (code remplacé, longue absence…)
@@ -1922,7 +1919,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   var clientTrace = !!(trust && trust.client) || g('mh_client_dev') === '1';
   if (!clientTrace && LS) { try { for (var j = 0; j < LS.length; j++) { if (/^c_[a-z0-9_-]+_/.test(LS.key(j))) { clientTrace = true; break; } } } catch (e) {} }
   if (clientTrace) sv('mh_client_dev', '1');
-  if (clientTrace && !trust && g('mh_owner_explicit') !== '1' && !moiOk) { owner = false; try { LS.removeItem('mh_owner_v1'); } catch (e) {} }
+  if (clientTrace && !trust && g('mh_owner_explicit') !== '1' && !/[?&]moi(=|&|$)/.test(qs)) { owner = false; try { LS.removeItem('mh_owner_v1'); } catch (e) {} }
   if (false) {   // (ancienne reconnaissance automatique des appareils « de confiance » : supprimée, elle mélangeait clientes et propriétaire)        // appareil qui contient déjà son espace → de confiance (sauf appareil d'un enfant)
     try { for (var i = 0; i < LS.length; i++) { var k = LS.key(i); if (/^mh_/.test(k) && !/^mh_(gate|owner|build_seen|client_id|member_dev)/.test(k)) { owner = true; break; } } } catch (e) {}
     if (owner) sv('mh_owner_v1', '1');
@@ -13022,6 +13019,7 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') xvClo
   var m = /[?&](?:client|code)=(essai_[a-z0-9]+)/i.exec(location.search); if (!m) return;
   var ID = m[1].toLowerCase(), LSK = 'essai_fin_' + ID, NOM = 'co-NAÎTRE son foyer', RETOUR = 'https://anaisfittraining-afk.github.io/co-naitre-en-mouvement/avent.html';
   var fin = 0, ov = null, pill = null, db = null, tick = null, CH = '', LSC = 'essai_ch_' + ID, BILAN = 'https://anaisfittraining-afk.github.io/co-naitre-en-mouvement/tunnel.html?f=bilan&challenge=1&resa=1&l=';
+  var APPK = NOM === 'co-NAÎTRE' ? 'conaitre' : (NOM === 'co-NAÎTRE son foyer' ? 'foyer' : 'mouvement'), LSO = 'essai_open_' + ID, sheet = null, inited = false;
   try { fin = parseInt(localStorage.getItem(LSK) || '0', 10) || 0; CH = localStorage.getItem(LSC) || ''; } catch (e) {}   // CH = identifiant de la fiche prospecte quand l'accès vient du « Challenge 21 jours »
   function overlay(titre, txt, withBtn) {
     if (!ov) {
@@ -13042,9 +13040,39 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') xvClo
     }
     pill.textContent = (CH ? '🎁 Challenge · il te reste ' : '🎁 Essai · il reste ') + left(fin - Date.now());
   }
+  // 📲 Suivi : chaque ouverture pendant le challenge est enregistrée sur la fiche prospecte (acquisition/leads/<fiche>/entrees),
+  //    et tant que le Bilan n'est pas réservé, un rappel s'affiche à chaque ouverture.
+  function bilanSheet() {
+    if (sheet || !CH || CH === 'x' || (fin && Date.now() >= fin)) return;
+    sheet = document.createElement('div'); sheet.id = 'essaiBilan';
+    sheet.style.cssText = 'position:fixed;left:10px;right:10px;bottom:12px;z-index:2147482500;max-width:460px;margin:0 auto;background:#fff;border:2px solid #3F5D46;border-radius:18px;padding:16px 16px 14px;box-shadow:0 10px 30px rgba(0,0,0,.25);font-family:Karla,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#2C3A30';
+    sheet.innerHTML = '<div style="font-weight:800;font-size:16px;margin-bottom:6px">📅 Réserve ton Bilan Forme Santé offert</div><div style="font-size:14px;line-height:1.45;color:#4B5A4F;margin-bottom:12px">Le Bilan est <b>obligatoire pour personnaliser ton accès et bénéficier de ton plan nutritionnel</b>. 30 minutes avec Anaïs, au moment qui t’arrange.</div><div style="display:flex;gap:8px"><a href="' + BILAN + encodeURIComponent(CH) + '" style="flex:1;text-align:center;padding:12px;border-radius:12px;background:#3F5D46;color:#fff;font-weight:700;text-decoration:none;font-size:15px">Réserver mon Bilan</a><button id="essaiBilanX" style="padding:12px 14px;border-radius:12px;border:1.5px solid #D9D2C3;background:#fff;color:#66735F;font-weight:700;font-size:14px;cursor:pointer">Plus tard</button></div>';
+    document.body.appendChild(sheet);
+    var x = document.getElementById('essaiBilanX'); if (x) x.onclick = function () { if (sheet) { sheet.remove(); sheet = null; } };
+  }
+  function suivi(init) {
+    if (!db || !CH || CH === 'x') return;
+    var now = Date.now(), last = 0;
+    try { last = parseInt(localStorage.getItem(LSO) || '0', 10) || 0; localStorage.setItem(LSO, String(now)); } catch (e) {}
+    var fresh = !last || now - last > 20 * 60000, L = 'acquisition/leads/' + CH;   // nouvelle ouverture = plus de 20 min depuis la dernière activité
+    if (fresh) {
+      var iso = new Date(now).toISOString();
+      var bump = function (p) { try { db.ref(L + p).transaction(function (n) { return (+n || 0) + 1; }).catch(function () {}); } catch (e) {} };
+      bump('/entrees/n'); bump('/entrees/' + APPK + '/n');
+      db.ref(L + '/entrees').update({ last: iso, lastTs: now, lastApp: APPK }).catch(function () {});
+      db.ref(L + '/entrees/journal/' + now).set(APPK).catch(function () {});
+      db.ref(L + '/entrees/first').transaction(function (v) { return v || iso; }).catch(function () {});
+    }
+    if (!(fresh || init)) return;
+    var rd = function (p) { return db.ref(L + p).once('value').then(function (s) { return s.val(); }); };
+    Promise.all([rd('/rdvDate'), rd('/rdvTs'), rd('/bilanPris'), rd('/status'), rd('/sp/statut')]).then(function (v) {
+      if (v[0] || v[1] || v[2] || v[3] === 'perdu' || v[3] === 'converti' || v[4] === 'cliente' || v[4] === 'pas_interessee') { if (sheet) { sheet.remove(); sheet = null; } return; }
+      bilanSheet();
+    }).catch(function () {});
+  }
   function judge() {
     if (!fin) return;
-    if (Date.now() >= fin) { if (pill) { pill.remove(); pill = null; } if (CH) overlay('Tes 21 jours sont terminés', 'Merci d’avoir testé ' + NOM + ' ! Pour continuer avec moi, réserve ton Bilan Forme Santé offert : on fait le point ensemble et je te propose la suite.', true); else overlay('Ton essai est terminé', 'Merci d’avoir testé ' + NOM + ' ! Retrouve dans ton calendrier comment continuer avec Anaïs.', true); }
+    if (Date.now() >= fin) { if (pill) { pill.remove(); pill = null; } if (CH) overlay('Tes 21 jours sont terminés', 'Merci d’avoir testé ' + NOM + ' ! Pour personnaliser ton accès et bénéficier de ton plan nutritionnel, réserve ton Bilan Forme Santé offert : on fait le point ensemble et je te propose la suite.', true); else overlay('Ton essai est terminé', 'Merci d’avoir testé ' + NOM + ' ! Retrouve dans ton calendrier comment continuer avec Anaïs.', true); }
     else { hideOverlay(); showPill(); }
   }
   function verify() {
@@ -13054,6 +13082,7 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') xvClo
       if (!v || !v.fin) { fin = 1; try { localStorage.removeItem(LSK); } catch (e) {} overlay('Ce lien d’essai n’est pas valable', 'Retourne sur ton calendrier de l’Avent pour activer ton essai.', true); return; }
       fin = +v.fin; try { localStorage.setItem(LSK, String(fin)); } catch (e) {}
       if (v.src === 'challenge') { CH = String(v.lead || 'x'); try { localStorage.setItem(LSC, CH); } catch (e) {} }
+      if (v.src === 'challenge' && !inited) { inited = true; suivi(true); }
       judge();
     }).catch(function () { if (!fin) overlay('Connexion nécessaire', 'Vérifie ta connexion internet pour ouvrir ton essai, puis réessaie.', false); });
   }
@@ -13064,7 +13093,7 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') xvClo
     verify();
     tick = setInterval(judge, 30000);
     setInterval(verify, 300000);
-    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { judge(); verify(); } });
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { judge(); verify(); if (inited) suivi(false); } });
   }
   if (document.readyState === 'complete') start(); else window.addEventListener('load', start);
 })();
