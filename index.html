@@ -3051,29 +3051,69 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   function flushSyncPublish() {
     if (SYNC_TIMER) { clearTimeout(SYNC_TIMER); SYNC_TIMER = null; doSyncPublish(); }
   }
+  // 🛡️ Garde-fous anti-écrasement (v. décembre 2026) : un appareil « vide », en retard ou qui n'a jamais récupéré le
+  // cloud ne peut PLUS remplacer l'état partagé par une version plus pauvre. Une donnée absente (null / vide) n'est jamais
+  // une suppression volontaire (un vrai « vider » écrit '[]' ou '{}') : elle ne peut donc jamais effacer celle du cloud.
+  function syncIsMissing(v) { return v === null || v === undefined || v === ''; }
+  function syncIsEmptyLike(v) { return syncIsMissing(v) || v === '[]' || v === '{}' || v === 'null'; }
+  function syncNonEmptyCount(st) { var n = 0; SYNC_KEYS.forEach(function(k) { if (st && !syncIsEmptyLike(st[k])) n++; }); return n; }
+  function syncSize(st) { var n = 0; SYNC_KEYS.forEach(function(k) { var v = st && st[k]; if (v) n += String(v).length; }); return n; }
+  function syncGetSeen() { var seen = 0; try { seen = parseInt(localStorage.getItem(SEEN_AT_KEY) || '0', 10) || 0; } catch (e) {} return seen; }
   function doSyncPublish() {
     if (!fbDB) return;
     setSyncStatus('🔄 Synchro : envoi en cours…');
     var ref = fbDB.ref(fbStatePath());
     var me = getClientId();
-    // Garde-fou : on vérifie qu'aucun AUTRE appareil n'a publié depuis notre dernière synchro. Si c'est le cas,
-    // cet appareil n'est pas à jour : on fusionne au lieu d'écraser. Si la vérification est impossible (hors
-    // ligne…), on n'envoie rien — le marqueur "en attente" reste, et on retentera.
-    Promise.all([ref.child('_at').once('value'), ref.child('_from').once('value')]).then(function(r) {
-      var remoteAt = r[0].val() || 0, remoteFrom = r[1].val();
-      var seen = 0; try { seen = parseInt(localStorage.getItem(SEEN_AT_KEY) || '0', 10) || 0; } catch (e) {}
-      if (remoteAt && remoteAt > seen && remoteFrom !== me) return syncMergePublish(ref);
+    // On relit l'état partagé (instantané : il est déjà en mémoire grâce à l'écoute en direct). Si la vérification est
+    // impossible (hors ligne…), on n'envoie rien — le marqueur "en attente" reste, et on retentera.
+    ref.once('value').then(function(snap) {
+      var remote = snap.val();
+      var seen = syncGetSeen();
+      // Rien de partagé dans le cloud : première publication, rien à écraser.
+      if (!remote || syncNonEmptyCount(remote) === 0) return syncPlainPublish(ref);
+      var remoteAt = remote._at || 0, remoteFrom = remote._from;
+      var local = collectSyncState();
+      var nLocal = syncNonEmptyCount(local), nRemote = syncNonEmptyCount(remote);
+      var otherDeviceAhead = remoteAt && remoteAt > seen && remoteFrom !== me;
+      var neverAdopted = !seen;                       // cet appareil n'a jamais été aligné sur le cloud
+      var noDate = !remoteAt;                         // cloud sans date : on ne peut rien affirmer → prudence
+      var looksWiped = nLocal <= 2 && nRemote >= 5;   // cet appareil a l'air vide alors que le cloud est riche
+      var shrink = syncSize(remote) > 4000 && syncSize(local) < 0.5 * syncSize(remote);
+      if (otherDeviceAhead || neverAdopted || noDate || looksWiped || shrink) {
+        if (looksWiped || shrink) { try { safetyTake('ecrasement-evite', { data: local }); } catch (e) {} }
+        return syncMergePublish(ref, { wiped: looksWiped });
+      }
       return syncPlainPublish(ref);
     }).catch(function(err) {
       setSyncStatus('⏳ Synchro : vérification impossible pour l\'instant, nouvel essai plus tard' + (err && err.message ? ' (' + err.message + ')' : ''));
     });
   }
+  // Publication « atomique » : si un autre appareil a publié entre-temps, Firebase annule l'écriture (transaction) et on
+  // passe par la fusion — impossible d'écraser sans le savoir, même si deux téléphones envoient au même instant.
   function syncPlainPublish(ref) {
-    var state = collectSyncState();
-    state._from = getClientId();
-    state._at = Date.now();
-    return ref.set(state).then(function() {
-      syncMarkSeen(state._at, state);
+    var me = getClientId(), seen = syncGetSeen();
+    var local = collectSyncState();
+    var restored = [];
+    return ref.transaction(function(cur) {
+      restored = [];
+      if (cur && cur._at && cur._from !== me && cur._at > seen) return; // quelqu'un d'autre a publié : on annule
+      var out = {};
+      SYNC_KEYS.forEach(function(k) {
+        var v = local[k];
+        if (syncIsMissing(v) && cur && !syncIsMissing(cur[k])) { v = cur[k]; restored.push(k); } // donnée absente ici mais présente dans le cloud : on la garde
+        out[k] = (v === undefined ? null : v);
+      });
+      out._from = me;
+      out._at = Date.now();
+      return out;
+    }, undefined, false).then(function(res) {
+      if (!res.committed) return syncMergePublish(ref, {});
+      var st = res.snapshot.val() || {};
+      if (restored.length) {
+        restored.forEach(function(k) { try { if (st[k] != null) localStorage.setItem(k, st[k]); } catch (e) {} });
+        try { reloadAllFromStorage(); } catch (e) {}
+      }
+      syncMarkSeen(st._at, st);
     }).catch(function(err) {
       // SYNC_PENDING_KEY reste à '1' tant que ce n'est pas confirmé — on retentera à la prochaine
       // modification, ou dès que la connexion reviendra (Firebase retente aussi tout seul en coulisses).
@@ -3083,7 +3123,8 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   // Un autre appareil a publié depuis notre dernière synchro : on relit l'état partagé et on fusionne donnée par
   // donnée. Seul(e) à avoir changé une donnée → on garde cette version. Changée des deux côtés → on garde la plus
   // récente (celle du cloud) et on sauvegarde l'autre dans les instantanés. Rien n'est perdu.
-  function syncMergePublish(ref) {
+  function syncMergePublish(ref, opts) {
+    opts = opts || {};
     return ref.once('value').then(function(snap) {
       var remote = snap.val() || {};
       var local = collectSyncState();
@@ -3096,6 +3137,8 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
         var lh = hashStr(l), rh = hashStr(r), bh = base[k];
         if (k === AGENDA_KEY && l != null && r != null) { merged[k] = agMergeJson(l, r); return; } // agenda : union des événements
         if (lh === rh) { merged[k] = l; return; }
+        if (syncIsMissing(l) && !syncIsMissing(r)) { merged[k] = r; return; } // absente ici, présente dans le cloud : ce n'est JAMAIS une suppression volontaire → on garde celle du cloud
+        if (opts.wiped && syncIsEmptyLike(l) && !syncIsEmptyLike(r)) { merged[k] = r; return; } // appareil vide : le cloud fait foi
         if ((r === null || r === undefined || r === '') && l != null && l !== '') { merged[k] = l; return; } // absent du cloud mais présent ici : on le garde et on le renvoie (une donnée n'est jamais perdue parce qu'un autre appareil ne l'avait pas)
         var localChanged = (bh !== undefined) && lh !== bh;     // modifiée ICI depuis la dernière synchro
         var remoteChanged = (bh === undefined) || rh !== bh;    // modifiée AILLEURS (ou inconnu : on suppose que oui)
@@ -3107,7 +3150,15 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
       });
       merged._from = getClientId();
       merged._at = Date.now();
-      return ref.set(merged).then(function() {
+      var expectedAt = remote._at || 0;
+      return ref.transaction(function(cur) {
+        if (cur && (cur._at || 0) !== expectedAt) return; // encore un autre appareil entre-temps : on annule et on refusionne
+        return merged;
+      }, undefined, false).then(function(res) {
+        if (!res.committed) {
+          if (!opts.retry) return syncMergePublish(ref, { wiped: opts.wiped, retry: true });
+          throw new Error('deux appareils envoient en même temps, nouvel essai plus tard');
+        }
         syncMarkSeen(merged._at, merged);
         if (changedLocal) reloadAllFromStorage();
         if (conflicts.length) syncShowConflictBanner(conflicts.length);
@@ -3352,6 +3403,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   function keysyncApplyRemoved(snap) {
     var rawKey = snap.key;
     if (KEYSYNC_EXCLUDE[rawKey] || !keysyncOriginalRemoveItem || !keysyncOwn(rawKey)) return;
+    if (SYNC_KEYS.indexOf(rawKey) >= 0) return; // les données de l'état partagé ne sont jamais effacées par ce canal
     try { keysyncOriginalRemoveItem(rawKey); } catch (e) {}
   }
   function keysyncShowIncompleteWarning() {
