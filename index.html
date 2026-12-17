@@ -1275,8 +1275,10 @@ window.MH_BUILD_VERSION = '2026-11-24-enfant';
 <div class="revoked-overlay" id="revokedOverlay" style="display:none;">
   <div class="revoked-card">
     <div class="revoked-ic">🔒</div>
-    <h2>Accès désactivé</h2>
-    <p>Cet accès a été désactivé. Contacte ta coach pour en savoir plus.</p>
+    <h2>Ton accès est terminé</h2>
+    <p>Pour continuer à utiliser co-NAÎTRE son foyer, choisis ton abonnement aux 3 applis (Mon espace, foyer et en mouvement), dès 109 € par mois.</p>
+    <a href="https://anaisfittraining-afk.github.io/co-naitre-en-mouvement/tunnel.html?f=applis3&src=acces" style="display:block;margin:16px 0 0;padding:13px;border-radius:12px;background:#3F5D46;color:#fff;font-weight:700;text-decoration:none;font-size:15px">Voir les abonnements</a>
+    <a href="#" onclick="window.__accesTermine=false;location.replace(location.pathname);return false;" style="display:block;margin-top:12px;font-size:12.5px;color:#66735F">J’ai reçu un nouveau code</a>
   </div>
 </div>
 
@@ -1981,7 +1983,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
       });
     }).then(function(e) {
       if (!e || !(e.client || e.member || e.adult)) { fin(function() { fails.push(Date.now()); sv('mh_gate_fail', JSON.stringify(fails)); showErr('Ce code n\'est pas reconnu. Vérifie-le ou redemande-le à ta coach.'); }); return; }
-      if (e.active === false) { fin(function() { showErr('Ce code n\'est plus valable. Demande-en un nouveau à ta coach.'); }); return; }
+      if (e.active === false) { fin(function() { showErr('Ce code n\'est plus valable. Demande-en un nouveau à ta coach.'); try { var ab = document.createElement('a'); ab.href = 'https://anaisfittraining-afk.github.io/co-naitre-en-mouvement/tunnel.html?f=applis3&src=acces'; ab.textContent = 'Voir les abonnements aux 3 applis'; ab.style.cssText = 'display:block;margin-top:10px;padding:11px;border-radius:12px;background:#3F5D46;color:#fff;font-weight:700;text-decoration:none;text-align:center'; err.appendChild(ab); } catch (x) {} }); return; }
       if (force && !e.member && !e.adult) { fin(function() { showErr('Ce code n\'est pas celui d\'un enfant. Utilise le code créé dans « Accès : enfants et 2ᵉ adulte ».'); }); return; }
       fin(function() { if (e.member) sv('mh_member_dev', '1'); if (e.client) sv('mh_client_dev', '1'); sv('mh_gate_origin', 'local'); sv('mh_gate_v1', JSON.stringify({ h: h, client: e.client || '', member: e.member || '', adult: e.adult ? 1 : 0, name: e.name || '', email: e.email || '', t: Date.now() })); location.replace(location.pathname); });
     }).catch(function() { fin(function() { showErr('Connexion impossible. Vérifie ta connexion internet et réessaie.'); }); });
@@ -3535,14 +3537,13 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
             var e = sn.val();
             if (e && e.active !== false) return;
             try { localStorage.removeItem('mh_gate_v1'); } catch (e2) {}
-            var ov = document.getElementById('revokedOverlay'); if (ov) ov.style.display = 'flex';
-            setTimeout(function() { location.replace(location.pathname); }, 2500);
+            window.__accesTermine = true; var ov = document.getElementById('revokedOverlay'); if (ov) ov.style.display = 'flex';   // 🧩 accès coupé → l'écran reste affiché avec le bouton des abonnements (plus de rechargement automatique)
           }).catch(function() {});
         }
       } catch (e) {}
       fbDB.ref(fbRegistryPath() + '/' + CLIENT_CODE + '/revoked').on('value', function(snap) {
         var overlay = document.getElementById('revokedOverlay');
-        if (overlay) overlay.style.display = snap.val() ? 'flex' : 'none';
+        if (overlay) overlay.style.display = (snap.val() || window.__accesTermine) ? 'flex' : 'none';
       });
     }
   }
@@ -13070,7 +13071,7 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') xvClo
 (function () {
   var m = /[?&](?:client|code)=(essai_[a-z0-9]+)/i.exec(location.search); if (!m) return;
   var ID = m[1].toLowerCase(), LSK = 'essai_fin_' + ID, NOM = 'co-NAÎTRE son foyer', RETOUR = 'https://anaisfittraining-afk.github.io/co-naitre-en-mouvement/avent.html';
-  var fin = 0, ov = null, pill = null, db = null, tick = null, CH = '', LSC = 'essai_ch_' + ID, BILAN = 'https://anaisfittraining-afk.github.io/co-naitre-en-mouvement/tunnel.html?f=bilan&challenge=1&resa=1&l=';
+  var fin = 0, ov = null, pill = null, db = null, tick = null, CH = '', LSC = 'essai_ch_' + ID, BILAN = 'https://anaisfittraining-afk.github.io/co-naitre-en-mouvement/tunnel.html?f=bilan&challenge=1&resa=1&l='; var TRIO = 'https://anaisfittraining-afk.github.io/co-naitre-en-mouvement/tunnel.html?f=applis3&l=';   // 🧩 fin du challenge → abonnement 3 applis (109 €/mois 1 an ou 149 €/mois 4 mois)
   var APPK = NOM === 'co-NAÎTRE' ? 'conaitre' : (NOM === 'co-NAÎTRE son foyer' ? 'foyer' : 'mouvement'), LSO = 'essai_open_' + ID, sheet = null, inited = false;
   try { fin = parseInt(localStorage.getItem(LSK) || '0', 10) || 0; CH = localStorage.getItem(LSC) || ''; } catch (e) {}   // CH = identifiant de la fiche prospecte quand l'accès vient du « Challenge 21 jours »
   function overlay(titre, txt, withBtn) {
@@ -13080,7 +13081,7 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') xvClo
       document.body.appendChild(ov);
     }
     ov.innerHTML = '<div style="max-width:380px"><div style="font-size:44px;margin-bottom:8px">🎁</div><h1 style="font-family:Fraunces,Georgia,serif;font-size:26px;margin:0 0 10px;color:#3F5D46">' + titre + '</h1><p style="margin:0 0 20px;color:#66735F;font-size:16px;line-height:1.5">' + txt + '</p>' +
-      (withBtn ? '<a href="' + (CH ? BILAN + encodeURIComponent(CH) : RETOUR) + '" style="display:block;padding:14px;border-radius:14px;background:#3F5D46;color:#fff;font-weight:700;text-decoration:none;font-size:16px">' + (CH ? 'Réserver mon Bilan offert' : 'Retour à mon calendrier') + '</a>' : '') + '</div>';
+      (withBtn ? '<a href="' + (CH ? TRIO + encodeURIComponent(CH) : RETOUR) + '" style="display:block;padding:14px;border-radius:14px;background:#3F5D46;color:#fff;font-weight:700;text-decoration:none;font-size:16px">' + (CH ? 'Je continue avec les 3 applis' : 'Retour à mon calendrier') + '</a>' + (CH ? '<a href="' + BILAN + encodeURIComponent(CH) + '" style="display:block;margin-top:14px;color:#3F5D46;font-size:14px;text-decoration:underline">Je préfère d’abord en parler avec Anaïs (Bilan offert)</a>' : '') : '') + '</div>';
   }
   function hideOverlay() { if (ov) { ov.remove(); ov = null; } }
   function left(ms) { var h = Math.floor(ms / 3600000), d = Math.floor(h / 24); if (d >= 2) return d + ' jours'; if (h >= 1) return h + ' h ' + ('0' + Math.floor((ms % 3600000) / 60000)).slice(-2); return Math.max(1, Math.ceil(ms / 60000)) + ' min'; }
@@ -13124,7 +13125,7 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') xvClo
   }
   function judge() {
     if (!fin) return;
-    if (Date.now() >= fin) { if (pill) { pill.remove(); pill = null; } if (CH) overlay('Tes 21 jours sont terminés', 'Merci d’avoir testé ' + NOM + ' ! Pour personnaliser ton accès et bénéficier de ton plan nutritionnel, réserve ton Bilan Forme Santé offert : on fait le point ensemble et je te propose la suite.', true); else overlay('Ton essai est terminé', 'Merci d’avoir testé ' + NOM + ' ! Retrouve dans ton calendrier comment continuer avec Anaïs.', true); }
+    if (Date.now() >= fin) { if (pill) { pill.remove(); pill = null; } if (CH) overlay('Tes 21 jours sont terminés', 'Merci d’avoir testé ' + NOM + ' ! Pour garder tout ce que tu as commencé, continue avec les 3 applis co-NAÎTRE (Mon espace, foyer et en mouvement), dès 109 € par mois.', true); else overlay('Ton essai est terminé', 'Merci d’avoir testé ' + NOM + ' ! Retrouve dans ton calendrier comment continuer avec Anaïs.', true); }
     else { hideOverlay(); showPill(); }
   }
   function verify() {
