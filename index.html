@@ -13426,5 +13426,104 @@ document.addEventListener('keydown', function(e) { if (e.key === 'Escape') xvClo
     } catch (e) {}
   })();
 </script>
+<script id="appNews">
+// ✨ Nouveautés annoncées dans co-NAÎTRE son foyer (la plus ancienne non vue s'affiche d'abord)
+window.APP_NEWS = window.APP_NEWS || [];
+window.APP_NEWS.push({
+  id: 'foyer-batch-cooking-2026-12', until: '2027-02-28',
+  img: window.BC_IMG || '', icon: '🥘',
+  title: 'Le batch cooking arrive dans ton foyer !',
+  text: 'Coche les ingrédients que ta famille aime : l\u2019appli te prépare la semaine de repas, le planning de cuisine du dimanche et la liste de courses, avec les bonnes quantités.',
+  where: '🛒 <b>Courses &amp; repas</b>, puis l\u2019onglet 🥘 <b>Batch cooking</b>',
+  button: 'Découvrir le batch cooking',
+  when: function() {
+    if (typeof MEMBER_MODE !== 'undefined' && MEMBER_MODE) return false;            // pas pour les enfants
+    if (document.body.classList.contains('mod-no-courses')) return false;           // module Courses masqué
+    if (/[?&]kit=batch(&|$)/.test(location.search)) { try { window.appNewsMarkSeen(this.id); } catch (e) {} return false; }   // arrivée depuis l'annonce de co-NAÎTRE : déjà au bon endroit
+    return !!document.getElementById('view-courses');
+  },
+  go: function() {
+    showView('courses', document.querySelector('nav.bottom button[data-view="courses"]') || null);
+    setCoursesTab('batch');
+    try { window.scrollTo(0, 0); } catch (e) {}
+  }
+});
+
+// ✨ Fenêtre « Nouveauté » à l'ouverture de l'appli (même code dans co-NAÎTRE et dans le Foyer).
+// Pour annoncer une nouveauté : ajouter un élément à window.APP_NEWS (au-dessus de ce bloc), avec un id NOUVEAU.
+// La fenêtre revient à chaque ouverture tant que la personne n'a pas touché le bouton principal (« Plus tard » la referme seulement pour cette fois).
+// Une nouveauté à la fois ; « until » (AAAA-MM-JJ) = dernier jour d'affichage ; « when » = condition facultative.
+(function() {
+  var SEEN_KEY = 'app_news_seen_v1';
+  function seen() { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '[]') || []; } catch (e) { return []; } }
+  function markSeen(id) { try { var s = seen(); if (s.indexOf(id) < 0) s.push(id); localStorage.setItem(SEEN_KEY, JSON.stringify(s)); } catch (e) {} }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function today() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function visible(el) { if (!el) return false; var cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) return false; var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+  // Rien ne s'affiche par-dessus un écran qui recouvre l'appli (code d'accès, fin d'essai, réglages du départ, vidéo…).
+  function covered() {
+    var W = window.innerWidth, H = window.innerHeight, kids = document.body ? document.body.children : [];
+    for (var i = 0; i < kids.length; i++) {
+      var el = kids[i]; if (el.id === 'appNewsBox' || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') continue;
+      var cs = getComputedStyle(el); if (cs.position !== 'fixed' || !visible(el)) continue;
+      var r = el.getBoundingClientRect(); if (r.width >= W * 0.8 && r.height >= H * 0.35) return true;
+    }
+    return false;
+  }
+  function pick() {
+    var list = window.APP_NEWS || [], s = seen(), t = today();
+    for (var i = 0; i < list.length; i++) {
+      var n = list[i]; if (!n || !n.id || s.indexOf(n.id) >= 0) continue;
+      if (n.from && t < n.from) continue; if (n.until && t > n.until) continue;
+      var ok = true; try { if (n.when) ok = n.when(); } catch (e) { ok = false; }
+      if (ok === 'wait') return 'wait'; if (ok) return n;
+    }
+    return null;
+  }
+  var css = '#appNewsBox{position:fixed;inset:0;z-index:2147482000;background:rgba(40,30,22,.55);display:flex;align-items:center;justify-content:center;padding:18px;animation:anFade .25s ease}'
+    + '@keyframes anFade{from{opacity:0}to{opacity:1}}'
+    + '#appNewsBox .anCard{position:relative;width:100%;max-width:360px;max-height:92vh;overflow:auto;background:#FBF6EC;border-radius:22px;padding:22px 20px 16px;box-shadow:0 20px 60px rgba(0,0,0,.35);text-align:center;font-family:Arial,Helvetica,sans-serif;color:#4A3F35}'
+    + '#appNewsBox .anPill{display:inline-block;background:#3F5D46;color:#fff;font-weight:700;font-size:12px;letter-spacing:.5px;text-transform:uppercase;padding:5px 12px;border-radius:99px}'
+    + '#appNewsBox .anImg{display:block;width:120px;height:120px;border-radius:50%;margin:14px auto 4px;object-fit:cover}'
+    + '#appNewsBox .anIco{font-size:52px;margin:12px 0 2px}'
+    + '#appNewsBox h2{font-family:Georgia,"Times New Roman",serif;font-size:21px;line-height:1.25;color:#3F5D46;margin:8px 0 8px}'
+    + '#appNewsBox p{font-size:14.5px;line-height:1.5;margin:0 0 12px}'
+    + '#appNewsBox .anWhere{background:#fff;border:1.5px solid #CFE0C9;border-radius:14px;padding:10px 12px;font-size:14px;line-height:1.45;margin:4px 0 16px;color:#26312A}'
+    + '#appNewsBox .anWhere b{color:#3F5D46}'
+    + '#appNewsBox .anGo{display:block;width:100%;border:0;border-radius:14px;background:#3F5D46;color:#fff;font:700 15.5px Arial,Helvetica,sans-serif;padding:14px;cursor:pointer}'
+    + '#appNewsBox .anLater{display:block;width:100%;margin-top:6px;background:none;border:0;color:#8a7c5f;font:600 13px Arial,Helvetica,sans-serif;padding:8px;cursor:pointer}';
+  function show(n) {
+    if (document.getElementById('appNewsBox')) return;
+    if (!document.getElementById('appNewsCss')) { var st = document.createElement('style'); st.id = 'appNewsCss'; st.textContent = css; document.head.appendChild(st); }
+    var d = document.createElement('div'); d.id = 'appNewsBox'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
+    var h = '<div class="anCard"><span class="anPill">✨ Nouveau</span>'
+      + (n.img ? '<img class="anImg" alt="" src="' + esc(n.img) + '">' : (n.icon ? '<div class="anIco">' + esc(n.icon) + '</div>' : ''))
+      + '<h2>' + esc(n.title) + '</h2>'
+      + (n.text ? '<p>' + n.text + '</p>' : '')
+      + (n.where ? '<div class="anWhere">📍 <b>Où le trouver :</b><br>' + n.where + '</div>' : '')
+      + '<button type="button" class="anGo">' + esc(n.button || 'Voir la nouveauté') + '</button>'
+      + '<button type="button" class="anLater">Plus tard</button></div>';
+    d.innerHTML = h; document.body.appendChild(d);
+    d.querySelector('.anGo').onclick = function() {
+      markSeen(n.id); d.remove();
+      try { if (n.go) n.go(); } catch (e) {}
+    };
+    d.querySelector('.anLater').onclick = function() { d.remove(); };   // revient à la prochaine ouverture
+  }
+  window.appNewsMarkSeen = markSeen;
+  window.appNewsReset = function() { try { localStorage.removeItem(SEEN_KEY); } catch (e) {} };   // pour tester : la remet comme jamais vue
+  var tries = 0, started = Date.now();
+  var timer = setInterval(function() {
+    tries++;
+    if (tries > 400) { clearInterval(timer); return; }   // abandon après ~10 min (elle reviendra à la prochaine ouverture)
+    try {
+      if (Date.now() - started < 8000 || document.readyState !== 'complete' || covered()) return;
+      if (window.APP_NEWS_READY && !window.APP_NEWS_READY()) return;
+      var n = pick(); if (n === 'wait') return;
+      clearInterval(timer); if (n) show(n);
+    } catch (e) {}
+  }, 1500);
+})();
+</script>
 </body>
 </html>
