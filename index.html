@@ -574,6 +574,9 @@ window.MH_BUILD_VERSION = '2026-11-24-enfant';
   .kit-note { font-size: 13.5px; color: var(--text, #26312A); background: #FFF7E0; border: 1px solid #F0DDA6; border-radius: 12px; padding: 9px 12px; }
   .kit-ings { list-style: none; margin: 0; padding: 0; }
   .kit-ings li { padding: 7px 2px; border-bottom: 1px dashed var(--border); font-size: 14px; }
+  .kit-ings li small { color: var(--muted); font-size: 12px; }
+  .kit-ings li.kit-ig { font-weight: 700; border-bottom: 0; padding-top: 13px; }
+  .kit-rgrid > .kit-rc { content-visibility: auto; contain-intrinsic-size: auto 210px; }
   .kit-por { display: flex; align-items: center; gap: 12px; margin: 4px 0 6px; font-size: 14px; font-weight: 700; }
   .kit-por span { flex: 1; }
   .kit-por button { width: 38px; height: 38px; border-radius: 50%; border: 1.5px solid #3F5D46; background: #fff; color: #3F5D46; font-size: 22px; font-weight: 700; line-height: 1; cursor: pointer; padding: 0; }
@@ -8022,8 +8025,12 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     it.meals = names;
   }
   function coursesAddFromEntry(entry, ings) {
-    var list = getCourses();
+    var list = getCourses(), byN = {}, uniq = [];
     ings.forEach(function(g) {
+      var k = mealNorm(g.n), p = byN[k]; if (!p) { byN[k] = p = Object.assign({}, g); uniq.push(p); return; }
+      p.q = !p.q || !g.q ? (p.q || g.q) : (mealQtyParse(p.q) && mealQtyParse(g.q) ? mealQtyCombine([p.q, g.q]) : p.q);
+    });
+    uniq.forEach(function(g) {
       if (g.c === 'none') return;   // ex. l'eau : pas besoin de l'acheter
       var k = mealNorm(g.n), it = list.filter(function(x) { return mealNorm(x.text) === k; })[0];
       if (!it) { it = { id: 'c' + Date.now() + Math.random().toString(36).slice(2, 6), text: g.n, cat: g.c || 'epicerie', done: false, from: {} }; list.push(it); }
@@ -8301,13 +8308,13 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   ];
   var KIT_HOST = window.KIT_HOST || {};      // { extraTabs:[{id,label}], onTab:fn(id), defaultTab:'list' }
   var KIT_RECIPE_Q = '', KIT_RECIPE_GROUP = '', KIT_OPEN_RECIPE = '';
-  var KIT_GROUPS = [['user', '📝 Mes recettes mémorisées'], ['cn', '🌿 Recettes co-NAÎTRE'], ['famille', '👪 Recettes de famille']];
+  var KIT_GROUPS = [['user', '📝 Mes recettes mémorisées'], ['cn', '🌿 Recettes co-NAÎTRE'], ['hfc', '🥕 Healthy Food Création'], ['famille', '👪 Recettes de famille']];
   function kitPersons() { try { return (typeof PERSONS !== 'undefined' && PERSONS && PERSONS.length) ? PERSONS : []; } catch (e) { return []; } }
   function mealByBadge(id) {
     var p = kitPersons().filter(function(x) { return x.id === id; })[0]; if (!p) return '';
     return '<span class="by" style="background:' + esc(p.color || '#3F5D46') + '" title="Proposé par ' + esc(p.label) + '">' + esc(p.init || p.label.charAt(0)) + '</span>';
   }
-  function mealBookRecipes() { return KIT_RECIPES.concat(KIT_CN).map(function(r) { var c = Object.assign({}, r); c.builtin = true; return c; }); }
+  function mealBookRecipes() { return KIT_RECIPES.concat(KIT_CN, KIT_HFC).map(function(r) { var c = Object.assign({}, r); c.builtin = true; return c; }); }
   // Chargement des recettes co-NAÎTRE (fichier recettes_data.js posé à côté de l'appli ; sinon on essaie l'autre appli)
   // Recettes ajoutées depuis le tableau de bord (onglet Livraison → Recettes) : lues dans la base partagée
   var KIT_DB_URL = 'https://cooperation-familiale-default-rtdb.europe-west1.firebasedatabase.app';
@@ -8323,9 +8330,18 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
       }).catch(function() { done([]); });
     } catch (e) { done([]); }
   }
+  // Recettes Healthy Food Création (reprises avec l'accord de l'autrice) : fichier recettes_hfc.js + dossier photos_hfc
+  var KIT_HFC = [];
+  function kitLoadHfc() {
+    var s = document.createElement('script'); s.async = true; s.src = 'recettes_hfc.js?v=1';
+    s.onload = function() { if (Array.isArray(window.KIT_RECIPES_HFC)) { KIT_HFC = window.KIT_RECIPES_HFC; kitCnRefresh(); } };
+    s.onerror = function() { s.remove(); };
+    document.head.appendChild(s);
+  }
   function kitLoadCn() {
     if (KIT_CN_STATE !== 'idle') return;
     KIT_CN_STATE = 'loading';
+    kitLoadHfc();
     var here = String(location.href).split('#')[0].split('?')[0].replace(/[^\/]*$/, '');
     var srcs = ['recettes_data.js?v=1'];
     ['https://anaisfittraining-afk.github.io/Cooperation-familiale/', 'https://anaisfittraining-afk.github.io/Mon-epanouissement-personnel/'].forEach(function(b) { if (b !== here) srcs.push(b + 'recettes_data.js?v=1'); });
@@ -8977,7 +8993,10 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   var KIT_RPOR = 0, KIT_OPEN_ENTRY = '';
   function kitRecipeIngsHtml(r) {
     var b = mealBasePor(r), f = b && KIT_RPOR ? KIT_RPOR / b : 1;
-    return (r.ings && r.ings.length) ? mealScaleIngs(r.ings, f).map(function(g) { return '<li><b>' + esc(g.q || '') + '</b> ' + esc(g.n) + '</li>'; }).join('') : '';
+    return (r.ings && r.ings.length) ? mealScaleIngs(r.ings, f).map(function(g, i) {
+      var t = g.g && g.g !== (i ? r.ings[i - 1].g : '') ? '<li class="kit-ig">' + esc(g.g) + '</li>' : '';
+      return t + '<li><b>' + esc(g.q || '') + '</b> ' + esc(g.n) + (g.d ? ' <small>' + esc(g.d) + '</small>' : '') + '</li>';
+    }).join('') : '';
   }
   function kitRPor(d) {
     var r = mealRecipeById(KIT_OPEN_RECIPE); if (!r) return;
@@ -9006,6 +9025,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     } else if (r.portions) { h += '<div class="kit-meta">👥 ' + esc(String(r.portions)) + ' pers.</div>'; }
     h += (r.ings && r.ings.length) ? '<ul class="kit-ings" id="kit-ings">' + kitRecipeIngsHtml(r) + '</ul>' : '<p class="points-note">Pas d\'ingrédients enregistrés pour cette recette.</p>';
     if (r.steps && r.steps.length) h += '<div class="meal-sec">👩‍🍳 Préparation</div><ol class="kit-steps">' + r.steps.map(function(s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>';
+    if (/^https:\/\/www\.healthyfoodcreation\.fr\//.test(r.src || '')) h += '<p class="points-note">Recette et photo : Lucie, Healthy Food Création. <a href="' + esc(r.src) + '" target="_blank" rel="noopener">Voir la recette d\'origine</a></p>';
     if (ent) {
       h += '<div class="add-panel" style="margin:14px 0 0"><div class="meal-sec" style="margin-top:0">🍽️ Ce repas : ' + esc(ent.name) + '</div>';
       if (b) h += '<button id="kit-rpor-save" onclick="mealsSetPor(' + jsAttr(ent.id) + ',KIT_RPOR)">✅ Enregistrer ' + KIT_RPOR + ' parts pour ce repas</button>' + '<p class="points-note" style="margin:8px 0 0">La liste de courses est recalculée avec ce nombre de parts.</p>';
