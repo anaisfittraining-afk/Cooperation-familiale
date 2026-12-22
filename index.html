@@ -548,6 +548,13 @@ window.MH_BUILD_VERSION = '2026-11-24-enfant';
   .add-panel .kit-chips button { font: inherit; font-size: 12.5px; font-weight: 700; padding: 6px 12px; border-radius: 999px; border: 1.5px solid var(--border); background: #fff; color: var(--text, #26312A); cursor: pointer; width: auto; margin: 0; }
   .add-panel .kit-chips button.on { background: #3F5D46; color: #fff; border-color: #3F5D46; }
   .kit-types { margin-top: 8px; }
+  .kit-sbox { position: relative; flex: 1; min-width: 0; scroll-margin-top: 12px; }
+  .add-panel .kit-sbox input[type=text] { width: 100%; box-sizing: border-box; font-size: 16px; padding-right: 44px; border-color: #3F5D46; background: #fff; }
+  .add-panel .kit-sbox .kit-sx { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; margin: 0; padding: 0; border: none; background: none; color: var(--muted); font-size: 16px; }
+  .kit-sres { max-height: 330px; overflow-y: auto; -webkit-overflow-scrolling: touch; border: 1.5px solid var(--border); border-radius: 12px; background: #fff; margin-bottom: 8px; }
+  .kit-sres .h { font-size: 11.5px; font-weight: 700; color: var(--muted); padding: 9px 12px 5px; }
+  .add-panel .kit-sres button { display: block; width: 100%; margin: 0; padding: 12px; border: none; border-top: 1px solid var(--border); border-radius: 0; background: none; color: var(--text, #26312A); font: inherit; font-size: 14.5px; font-weight: 700; text-align: left; cursor: pointer; }
+  .add-panel .kit-sres button.alt { color: #3F5D46; border-top: none; border-bottom: 1px solid var(--border); }
   .kit-types button .n { opacity: .6; font-weight: 600; margin-left: 2px; }
   .kit-types button.on .n { opacity: .85; }
   .kit-fridge { margin-top: 10px; border: 1.5px dashed var(--border); border-radius: 14px; background: #fff; overflow: hidden; }
@@ -8073,7 +8080,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     o.entries.push(e); mealsSave(o);
     if (e.date && ings && ings.length) { coursesAddFromEntry(e, ings); e.added = true; mealsSave(o); }
     renderMeals(); renderCourses();
-    if (e.date) mhToast('🛒 Ingrédients de « ' + name + ' » ajoutés aux courses');
+    mhToast(e.added ? '🛒 Ingrédients de « ' + name + ' » ajoutés aux courses' : '✅ « ' + name + ' » ajouté');
   }
   function mealsPendingSave(withIngs) {
     if (!MEALS_PENDING) return;
@@ -8084,10 +8091,23 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
       if (rr) { rr.ings = ings; mealsSave(o); }
       MEALS_PENDING = null; renderMeals(); return;
     }
+    if (P.entryId) {   // repas libre déjà dans la semaine : on lui ajoute des ingrédients après coup
+      var en = o.entries.filter(function(x) { return x.id === P.entryId; })[0]; MEALS_PENDING = null;
+      if (en && ings.length) {
+        en.rid = 'r' + Date.now().toString(36); o.recipes.push({ id: en.rid, name: P.name, ings: ings }); mealsSave(o);
+        if (en.date) { coursesAddFromEntry(en, ings); en.added = true; mealsSave(o); mhToast('🛒 Ingrédients ajoutés aux courses'); }
+      }
+      renderMeals(); renderCourses(); return;
+    }
     if (ings.length) { rid = 'r' + Date.now().toString(36); o.recipes.push({ id: rid, name: P.name, ings: ings }); mealsSave(o); }
     MEALS_PENDING = null;
     var nm = document.getElementById('mealInName'); if (nm) nm.value = '';
     mealsCreateEntry(P.name, P.by, P.target, rid, ings);
+  }
+  function mealsFreeIngs(id) {
+    var e = mealsGet().entries.filter(function(x) { return x.id === id; })[0]; if (!e) return;
+    MEALS_PENDING = { name: e.name, entryId: id, text: '' }; renderMeals();
+    var t = document.getElementById('mealPendingTxt'); if (t) { t.scrollIntoView({ block: 'center' }); t.focus({ preventScroll: true }); }
   }
   function mealsPendingCancel() { MEALS_PENDING = null; renderMeals(); }
   function mealsPlace(id, target) {
@@ -8658,9 +8678,48 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   }
   function refRefresh(k) { refFetch(k, function() { renderRef(k); mhToast('Liste mise à jour'); }); }
 
+  // ── 🔎 Recherche par nom (onglets Repas et Recettes) : les recettes dont le NOM correspond d'abord, puis celles qui contiennent l'aliment ──
+  var MEALS_Q = '';
+  function kitSearchToks(q) { return kitNorm(q).split(' ').filter(Boolean); }
+  function kitSearchRank(r, toks) {   // 2 = dans le nom · 1 = dans les ingrédients · 0 = non
+    var nm = kitNorm(r.name), hay = nm + ' | ' + (r.ings || []).map(function(g) { return kitNorm(g && g.n); }).join(' | ');
+    if (toks.every(function(t) { return nm.indexOf(t) >= 0; })) return 2;
+    return toks.every(function(t) { return hay.indexOf(t) >= 0; }) ? 1 : 0;
+  }
+  function kitByName(a, b) { return String(a.name).localeCompare(String(b.name), 'fr'); }
+  // Première lettre tapée : on remonte la barre en haut de l'écran pour que les résultats ne soient pas cachés par le clavier
+  function kitSearchToTop(id) { var i = document.getElementById(id), b = i && i.parentNode; if (b) try { b.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {} }
+  // Garde le curseur dans la barre si l'écran se redessine pendant la frappe (chargement, synchro)
+  function kitKeepTyping(id, draw) {
+    var a = document.activeElement, on = !!(a && a.id === id), p = on ? a.selectionStart : 0; draw();
+    if (on) { var i = document.getElementById(id); if (i) { i.focus({ preventScroll: true }); try { i.setSelectionRange(p, p); } catch (e) {} } }
+  }
+  function mealsSearchHtml() {
+    var toks = kitSearchToks(MEALS_Q); if (!toks.length) return '';
+    var hits = mealAllRecipes().map(function(r) { return { r: r, k: kitSearchRank(r, toks) }; });
+    function rows(k) { return hits.filter(function(h) { return h.k === k; }).map(function(h) { return h.r; }).sort(kitByName); }
+    function btn(r) { return '<button type="button" onclick="mealsSearchPick(' + jsAttr(r.id) + ')">' + esc((r.emoji || '🍽️') + ' ' + r.name) + '</button>'; }
+    var a = rows(2), b = rows(1), out = '';
+    if (a.length) out += '<div class="h">' + a.length + ' recette' + (a.length > 1 ? 's' : '') + ' : touche celle que tu veux</div>' + a.map(btn).join('');
+    if (b.length) out += '<div class="h">' + (a.length ? 'Aussi, avec cet ingrédient' : 'Pas dans un nom de recette, mais dans les ingrédients') + ' (' + b.length + ')</div>' + b.map(btn).join('');
+    if (!a.length && !b.length) out += '<div class="h">' + (KIT_CN_STATE === 'loading' ? '⏳ Les recettes se chargent…' : 'Aucune recette trouvée. Essaie avec un seul mot.') + '</div>';
+    return '<div class="kit-sres"><button type="button" class="alt" onclick="mealsSearchOther()">✏️ Noter « ' + esc(MEALS_Q.trim()) + ' » sans recette</button>' + out + '</div>';
+  }
+  function mealsSearch(v) {
+    var first = !MEALS_Q && v; MEALS_Q = v;
+    var l = document.getElementById('mealSearchRes'), x = document.getElementById('mealSearchX');
+    if (l) l.innerHTML = mealsSearchHtml(); if (x) x.style.display = v ? '' : 'none';
+    if (first) kitSearchToTop('mealSearch');
+  }
+  function mealsSearchClear() { var i = document.getElementById('mealSearch'); if (i) i.value = ''; mealsSearch(''); }
+  function mealsSearchPick(id) { var s = document.getElementById('mealInRecipe'); if (!s) return; s.value = id; mealsSearchClear(); mealsRecipePicked(); }
+  function mealsSearchOther() {
+    var s = document.getElementById('mealInRecipe'), n = document.getElementById('mealInName'), t = MEALS_Q.trim(); if (!s || !n) return;
+    s.value = '__other'; n.value = t; mealsSearchClear(); mealsRecipePicked();
+  }
   // ── Menu déroulant : on choisit la recette dans la liste ──
   function mealsRecipeSelectHtml() {
-    var all = mealAllRecipes(), out = '<select id="mealInRecipe" onchange="mealsRecipePicked()"><option value="">🍽️ Choisis une recette dans la liste…</option>';
+    var all = mealAllRecipes(), out = '<select id="mealInRecipe" onchange="mealsSearchClear();mealsRecipePicked()"><option value="">🍽️ … ou choisis dans la liste</option>';
     KIT_GROUPS.forEach(function(g) {
       var l = all.filter(function(r) { return (r.cat || 'user') === g[0]; }).sort(function(a, b) { return String(a.name).localeCompare(String(b.name), 'fr'); });
       if (!l.length) return;
@@ -8677,7 +8736,8 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
   }
   function mealsAdd() {
     var sel = document.getElementById('mealInRecipe'), inp = document.getElementById('mealInName'), v = sel ? sel.value : '';
-    if (!v) { if (sel) sel.focus(); mhToast('Choisis d\'abord une recette dans la liste'); return; }
+    if (!v && MEALS_Q.trim()) { mealsSearchOther(); v = '__other'; }   // tapé sans toucher de résultat : c'est un repas libre
+    if (!v) { var q = document.getElementById('mealSearch'); if (q) q.focus(); mhToast('Écris ton repas ou cherche une recette'); return; }
     var by = (document.getElementById('mealInBy') || {}).value || '', target = (document.getElementById('mealInTarget') || {}).value || 'idea';
     if (v !== '__other') {
       var r = mealRecipeById(v); if (!r) return;
@@ -8688,8 +8748,8 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     if (!name) { if (inp) inp.focus(); return; }
     var r2 = mealFindRecipeByName(name);
     if (r2) { mealsCreateEntry(r2.name, by, target, r2.id, r2.ings); if (inp) inp.value = ''; if (sel) sel.value = ''; mealsRecipePicked(); return; }
-    MEALS_PENDING = { name: name, by: by, target: target, text: '' };
-    renderMeals();
+    if (inp) inp.value = ''; if (sel) sel.value = '';
+    mealsCreateEntry(name, by, target, null, []);   // repas libre, sans recette (ingrédients facultatifs, à ajouter ensuite)
   }
   function mealChipHtml(e) {
     var r = e.rid ? mealRecipeById(e.rid) : null, open = !!MEALS_OPEN[e.id];
@@ -8697,7 +8757,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var fiche = r ? ' <a href="#" onclick="kitOpenRecipe(' + jsAttr(r.id) + ',' + jsAttr(e.id) + ');return false" style="font-size:11px;font-weight:700;color:#3F5D46">📖 Voir la recette</a>' : '';
     var parts = (r && mealBasePor(r)) ? ' <span style="font-size:11px;color:var(--muted);font-weight:600">· 👥 ' + (e.por || mealBasePor(r)) + '</span>' : '';
     return '<div class="meal-chip">' + mealByBadge(e.by) + '<span class="nm" onclick="mealsToggleOpen(' + jsAttr(e.id) + ')" style="cursor:pointer">' + esc((r && r.emoji ? r.emoji + ' ' : '') + e.name)
-      + (r && r.ings.length ? ' <span style="font-size:11px;color:var(--muted);font-weight:500">· ' + r.ings.length + ' ingr.</span>' : ' <span style="font-size:11px;color:#B96A46;font-weight:600">· sans ingrédients</span>') + parts + fiche + ing + '</span>'
+      + (r && r.ings.length ? ' <span style="font-size:11px;color:var(--muted);font-weight:500">· ' + r.ings.length + ' ingr.</span>' : (r ? ' <span style="font-size:11px;color:#B96A46;font-weight:600">· sans ingrédients</span>' : ' <a href="#" onclick="event.stopPropagation();mealsFreeIngs(' + jsAttr(e.id) + ');return false" style="font-size:11px;font-weight:700;color:#3F5D46">＋ ingrédients</a>')) + parts + fiche + ing + '</span>'
       + '<button title="Remettre dans les idées" onclick="mealsUnplace(' + jsAttr(e.id) + ')">↩</button>'
       + '<button title="Supprimer" onclick="mealsRemove(' + jsAttr(e.id) + ')">✕</button></div>';
   }
@@ -8711,21 +8771,22 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var keepSel = (document.getElementById('mealInRecipe') || {}).value || '', keepName = (document.getElementById('mealInName') || {}).value || '';
     var out = '<div class="meal-weeknav"><button onclick="mealsNav(-1)" title="Semaine précédente">‹</button><div class="lbl">' + esc(mealsWeekLabel(wk)) + (MEALS_OFFSET ? '<div><a href="#" onclick="mealsToday();return false" style="font-size:12px;font-weight:600;color:#3F5D46">Revenir à cette semaine</a></div>' : '') + '</div><button onclick="mealsNav(1)" title="Semaine suivante">›</button></div>';
     out += '<div class="add-panel" style="margin-top:0">';
+    out += '<div class="row1"><div class="kit-sbox"><input type="text" id="mealSearch" enterkeyhint="search" autocomplete="off" autocorrect="off" placeholder="🔎 Recette ou repas libre" aria-label="Chercher une recette ou écrire un repas" value="' + esc(MEALS_Q) + '" oninput="mealsSearch(this.value)" onkeydown="if(event.key===\'Enter\')this.blur()"><button type="button" class="kit-sx" id="mealSearchX" aria-label="Effacer"' + (MEALS_Q ? '' : ' style="display:none"') + ' onclick="mealsSearchClear()">✕</button></div></div><div id="mealSearchRes">' + mealsSearchHtml() + '</div>';
     out += '<div class="row1">' + mealsRecipeSelectHtml() + '</div><div class="row1" style="margin:-2px 0 2px"><a href="#" onclick="mineOpen();return false" style="font-size:13px;font-weight:800;color:#3F5D46">✍️ Créer une nouvelle recette</a></div>';
     out += '<div class="row1" id="mealPorRow" style="display:none;align-items:center;gap:8px"><span style="font-size:13.5px;font-weight:700">👥 Pour</span><input type="number" id="mealInPor" min="1" max="40" inputmode="numeric" style="width:76px;flex:none"><span style="font-size:13.5px;font-weight:700">personnes</span></div>';
     out += '<div class="row1"><input type="text" id="mealInName" style="display:none" placeholder="Nom du repas (ex : gratin, crêpes…)" autocomplete="off" onkeydown="if(event.key===\'Enter\')mealsAdd()"></div>';
     if (persons.length) out += '<div class="row1"><select id="mealInBy">' + persons.map(function(p) { return '<option value="' + esc(p.id) + '">Proposé par ' + esc(p.label) + '</option>'; }).join('') + '</select></div>';
     out += '<div class="row1"><select id="mealInTarget">' + mealsTargetOptions(wk, 'idea') + '</select></div>';
     out += '<button onclick="mealsAdd()">➕ Ajouter le repas</button>';
-    out += '<p class="points-note" style="margin:8px 0 0">Choisis une recette, puis un jour : les ingrédients vont <b>directement</b> dans ta liste de courses dès que le repas est placé sur un jour. Tu peux aussi parcourir les fiches dans l\'onglet 📚 Recettes.</p>';
+    out += '<p class="points-note" style="margin:8px 0 0">Tape le nom d\'une recette, ou écris simplement ton repas (ex : toast au foie gras), puis choisis un jour. Avec une recette, les ingrédients vont <b>directement</b> dans ta liste de courses dès que le repas est placé sur un jour. Tu peux aussi parcourir les fiches dans l\'onglet 📚 Recettes.</p>';
     out += '</div>';
     if (MEALS_PENDING) {
       var P = MEALS_PENDING;
-      out += '<div class="meal-pending"><div style="font-weight:800;font-size:14px">' + (P.editId ? '✏️ Ingrédients de « ' + esc(P.name) + ' »' : '🤔 Je ne connais pas encore « ' + esc(P.name) + ' »') + '</div>'
+      out += '<div class="meal-pending"><div style="font-weight:800;font-size:14px">' + (P.editId || P.entryId ? '✏️ Ingrédients de « ' + esc(P.name) + ' »' : '🤔 Je ne connais pas encore « ' + esc(P.name) + ' »') + '</div>'
         + '<div style="font-size:12.5px;color:var(--muted);margin-top:3px">Un ingrédient par ligne, avec la quantité si tu veux (ex : « 500 g pâtes », « 2 oignons », « lait »). Je m\'en souviendrai pour les prochaines fois.</div>'
         + '<textarea id="mealPendingTxt" placeholder="500 g pâtes&#10;200 g lardons&#10;20 cl crème fraîche">' + esc(P.text || '') + '</textarea>'
-        + '<div class="row"><button onclick="mealsPendingSave(true)">✅ Enregistrer' + (P.editId ? '' : ' et ajouter le repas') + '</button>'
-        + (P.editId ? '' : '<button class="ghost" onclick="mealsPendingSave(false)">Ajouter sans ingrédients</button>')
+        + '<div class="row"><button onclick="mealsPendingSave(true)">✅ Enregistrer' + (P.editId || P.entryId ? '' : ' et ajouter le repas') + '</button>'
+        + (P.editId || P.entryId ? '' : '<button class="ghost" onclick="mealsPendingSave(false)">Ajouter sans ingrédients</button>')
         + '<button class="ghost" onclick="mealsPendingCancel()">Annuler</button></div></div>';
     }
     out += '<div class="meal-sec">💡 Envies de la semaine (' + ideas.length + ')</div>';
@@ -8757,7 +8818,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
           + '<button style="border:none;background:none;color:var(--muted);cursor:pointer;font-size:14px" title="Oublier cette recette" onclick="mealsDeleteRecipe(' + jsAttr(r.id) + ')">🗑️</button></div>';
       });
     }
-    el.innerHTML = out;
+    kitKeepTyping('mealSearch', function() { el.innerHTML = out; });
     var s2 = document.getElementById('mealInRecipe'); if (s2 && keepSel) s2.value = keepSel;
     var n2 = document.getElementById('mealInName'); if (n2) { if (keepName) n2.value = keepName; }
     mealsRecipePicked();
@@ -8829,7 +8890,13 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     });
     return { hit: hit, miss: miss };
   }
-  function kitRecipeSearch(v) { KIT_RECIPE_Q = v; kitRecipeListRefresh(); }
+  // Pendant une recherche, on replie boutons et filtres : les résultats arrivent juste sous la barre
+  function kitSearchFold() {
+    var on = !!KIT_RECIPE_Q.trim(), m = document.getElementById('kit-rmore'), x = document.getElementById('kit-rqx');
+    if (m) m.style.display = on && !KIT_RECIPE_TYPE && !KIT_RECIPE_GROUP && !kitFridgeTerms().length ? 'none' : ''; if (x) x.style.display = KIT_RECIPE_Q ? '' : 'none';
+  }
+  function kitRecipeSearch(v) { var first = !KIT_RECIPE_Q && v; KIT_RECIPE_Q = v; kitSearchFold(); kitRecipeListRefresh(); if (first) kitSearchToTop('kit-rq'); }
+  function kitRecipeSearchClear() { var i = document.getElementById('kit-rq'); if (i) i.value = ''; kitRecipeSearch(''); }
   function kitRecipeGroup(g) { KIT_RECIPE_GROUP = g; renderRecipes(); }
   function kitTypeSet(t) { KIT_RECIPE_TYPE = (KIT_RECIPE_TYPE === t) ? '' : t; renderRecipes(); }
   function kitFridgeToggle() { KIT_FRIDGE_OPEN = !KIT_FRIDGE_OPEN; renderRecipes(); if (KIT_FRIDGE_OPEN) setTimeout(function() { var i = document.querySelector('.kit-fi'); if (i) i.focus(); }, 60); }
@@ -8844,13 +8911,11 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     return '<div class="kit-rc" onclick="kitOpenRecipe(' + jsAttr(r.id) + ')"><div class="th">' + thumb + '</div><div class="tx"><b>' + esc(r.name) + '</b><span>' + esc(meta) + '</span>' + (typeof extra === 'string' && extra ? '<em class="kit-fm">' + extra + '</em>' : '') + '</div></div>';
   }
   function kitRecipeListHtml() {
-    var toks = kitNorm(KIT_RECIPE_Q).split(' ').filter(Boolean), terms = kitFridgeTerms(), n = terms.length;
+    var toks = kitSearchToks(KIT_RECIPE_Q), terms = kitFridgeTerms(), n = terms.length;
     var all = mealAllRecipes().filter(function(r) {
       if (KIT_RECIPE_GROUP && (r.cat || 'user') !== KIT_RECIPE_GROUP) return false;
       if (KIT_RECIPE_TYPE && kitMealTypes(r).indexOf(KIT_RECIPE_TYPE) < 0) return false;
-      if (!toks.length) return true;
-      var hay = kitNorm(r.name) + ' | ' + (r.ings || []).map(function(g) { return kitNorm(g && g.n); }).join(' | ');
-      return toks.every(function(t) { return hay.indexOf(t) >= 0; });
+      return !toks.length || kitSearchRank(r, toks) > 0;
     });
     var filtered = !!(toks.length || KIT_RECIPE_TYPE || KIT_RECIPE_GROUP);
     if (n) {
@@ -8868,6 +8933,13 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     }
     if (!all.length) return '<div class="empty"><div class="icon">📚</div>Aucune recette trouvée' + (filtered ? '.<br>Essaie un autre mot ou change de type de repas.' : '.') + '</div>';
     var out2 = filtered ? '<p class="points-note" style="margin:8px 2px">' + all.length + ' recette' + (all.length > 1 ? 's' : '') + ' trouvée' + (all.length > 1 ? 's' : '') + '</p>' : '';
+    if (toks.length) {
+      [[2, '🔎 Dans le nom'], [1, '🥕 Dans les ingrédients']].forEach(function(k) {
+        var l = all.filter(function(r) { return kitSearchRank(r, toks) === k[0]; }).sort(kitByName);
+        if (l.length) out2 += '<div class="meal-sec">' + k[1] + ' (' + l.length + ')</div><div class="kit-rgrid">' + l.map(function(r) { return kitRecipeCardHtml(r); }).join('') + '</div>';
+      });
+      return out2;
+    }
     KIT_GROUPS.forEach(function(g) {
       var l = all.filter(function(r) { return (r.cat || 'user') === g[0]; }).sort(function(a, b) { return String(a.name).localeCompare(String(b.name), 'fr'); });
       if (!l.length) return;
@@ -8881,7 +8953,7 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
     var el = document.getElementById('courses-pane-recipes'); if (!el) return;
     var every = mealAllRecipes();
     var cats = [['', 'Toutes']].concat(KIT_GROUPS.filter(function(g) { return every.some(function(r) { return (r.cat || 'user') === g[0]; }); }).map(function(g) { return [g[0], g[1]]; }));
-    var out = '<div class="add-panel" style="margin-top:0"><div class="row1"><button onclick="mineOpen()">✍️ Créer ma recette</button></div><div class="row1"><input type="text" id="kit-rq" placeholder="🔎 Chercher une recette ou un aliment (ex : poulet, banane)…" value="' + esc(KIT_RECIPE_Q) + '" oninput="kitRecipeSearch(this.value)"></div>';
+    var out = '<div class="add-panel" style="margin-top:0"><div class="row1"><div class="kit-sbox"><input type="text" id="kit-rq" enterkeyhint="search" autocomplete="off" autocorrect="off" placeholder="🔎 Tape le nom d\'une recette" aria-label="Chercher une recette par son nom" value="' + esc(KIT_RECIPE_Q) + '" oninput="kitRecipeSearch(this.value)" onkeydown="if(event.key===\'Enter\')this.blur()"><button type="button" class="kit-sx" id="kit-rqx" aria-label="Effacer" onclick="kitRecipeSearchClear()">✕</button></div></div><div id="kit-rmore"><div class="row1"><button onclick="mineOpen()">✍️ Créer ma recette</button></div>';
     var tc = {}; every.forEach(function(r) { kitMealTypes(r).forEach(function(t) { tc[t] = (tc[t] || 0) + 1; }); });
     out += '<div class="kit-chips kit-types"><button class="' + (!KIT_RECIPE_TYPE ? 'on' : '') + '" onclick="kitTypeSet(\'\')">Tous les repas</button>' + KIT_TYPES.filter(function(t) { return tc[t[0]]; }).map(function(t) { return '<button class="' + (KIT_RECIPE_TYPE === t[0] ? 'on' : '') + '" onclick="kitTypeSet(' + jsAttr(t[0]) + ')">' + t[1] + ' ' + esc(t[2]) + ' <span class="n">' + tc[t[0]] + '</span></button>'; }).join('') + '</div>';
     if (cats.length > 2) out += '<div class="kit-chips kit-types">' + cats.map(function(c) { return '<button class="' + (KIT_RECIPE_GROUP === c[0] ? 'on' : '') + '" onclick="kitRecipeGroup(' + jsAttr(c[0]) + ')">' + esc(c[1]) + '</button>'; }).join('') + '</div>';
@@ -8893,11 +8965,12 @@ function mhAccHash(c) { return mhSha256('conaitre-v1|' + mhAccNorm(c)); } // mê
         [0, 1, 2].map(function(i) { return '<input type="text" class="kit-fi" maxlength="40" placeholder="' + ph[i] + '" value="' + esc(KIT_FRIDGE[i]) + '" oninput="kitFridgeSet(' + i + ',this.value)">'; }).join('') +
         '</div><div class="kit-fh" id="kit-fclr-row"' + (terms.length ? '' : ' style="display:none"') + '><button class="kit-fclr" onclick="kitFridgeClear()">✕ Tout effacer</button></div>';
     }
-    out += '</div>';
+    out += '</div></div>';
     if (KIT_CN_STATE === 'loading') out += '<p class="points-note" style="margin:8px 2px">⏳ Chargement des recettes co-NAÎTRE…</p>';
     if (KIT_CN_STATE === 'err') out += '<p class="points-note" style="margin:8px 2px">⚠️ Les recettes co-NAÎTRE n\'ont pas pu être chargées (fichier recettes_data.js introuvable ou pas de connexion).</p>';
     out += '</div><div id="kit-rlist">' + kitRecipeListHtml() + '</div>';
-    el.innerHTML = out;
+    kitKeepTyping('kit-rq', function() { el.innerHTML = out; });
+    kitSearchFold();
     kitFillPhotos(el);
   }
   function kitCloseRecipe() { var m = document.getElementById('kit-modal'); if (m) m.remove(); KIT_OPEN_RECIPE = ''; document.body.style.overflow = ''; }
