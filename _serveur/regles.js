@@ -5,7 +5,7 @@ const avant = JSON.parse(txt);
 if (avant.rules.epanouissement_global.push_foyer) { console.log('DEJA LA'); process.exit(3); }
 const cle = '"push_clientes": {';
 if (txt.split(cle).length !== 2) { console.log('REPERE INTROUVABLE'); process.exit(2); }
-const regle = { $c: { jour: { '.write': true, '.validate': "newData.hasChildren(['p', 'at'])" }, app: { $h: { '.write': true, '.validate': "newData.hasChild('t') && newData.child('t').isString() && newData.child('t').val().length < 400" } } } };
+const regle = { $c: { jour: { '.write': true, '.validate': "newData.child('at').isNumber()" }, app: { $h: { '.write': true, '.validate': "newData.hasChild('t') && newData.child('t').isString() && newData.child('t').val().length < 400" } } } };
 const apres = txt.replace(cle, () => '"push_foyer": ' + JSON.stringify(regle, null, 2).replace(/\n/g, '\n      ') + ',\n      ' + cle);
 const o = JSON.parse(apres);
 if (JSON.stringify(o.rules.epanouissement_global.push_foyer) !== JSON.stringify(regle)) throw new Error('ajout');
